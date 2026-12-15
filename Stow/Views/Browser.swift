@@ -5,7 +5,7 @@ struct FolderPath: View {
     let name: String
     var body: some View {
         HStack(spacing:7) {
-            Glyph("FolderMark",17)
+            PrintArt("PineFolder").frame(width:24)
             Text(name).font(.footnote).lineLimit(2).truncationMode(.middle)
         }.foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.leading)
             .accessibilityElement(children:.combine).accessibilityLabel("Current folder, " + name)
@@ -16,9 +16,11 @@ struct Browser: View {
     let parent: Int64?
     let title: String
     @Environment(Desk.self) private var desk
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var grid = false
     @State private var filter = ""
     @State private var cloud: [Entry] = []
-    @State private var loading = false
+    @State private var loading = true
     @State private var error: String?
     @State private var item: Entry?
     @State private var newFolder = false
@@ -31,6 +33,8 @@ struct Browser: View {
         return desk.devices.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
     }
     var body: some View {
+        let visible = items
+        let tiles = grid && !type.isAccessibilitySize && !multi
         VStack(spacing:10) {
             BackBar(title) {
                 HStack {
@@ -38,36 +42,73 @@ struct Browser: View {
                     TextField("Filter files",text:$filter).autocorrectionDisabled().submitLabel(.search)
                     if !filter.isEmpty { Tap("Close","Clear search") { filter = "" } }
                 }.padField()
+                if !type.isAccessibilitySize && !multi && !visible.isEmpty {
+                    Tap(tiles ? "List" : "Grid",tiles ? "Show list" : "Show grid") { grid.toggle() }
+                }
             }
             if let parent, parent != 0 {
                 FolderPath(name:desk.inventory.contains(where:{ $0.node == parent }) ? desk.breadcrumb(parent) : title).gutters()
             }
-            HStack(spacing:4) {
-                Text(items.count == 1 ? "1 item" : "\(items.count) items").foregroundStyle(Color.muted).font(.footnote)
+            HStack(spacing:3) {
+                if type < .xxLarge && !visible.isEmpty {
+                    Text(visible.count == 1 ? "1 item" : "\(visible.count) items")
+                        .foregroundStyle(Color.muted).font(.footnote.weight(.medium))
+                }
                 Spacer(minLength:0)
                 if let parent {
-                    Tap("Links","Share files") { desk.push(.outgoing(parent,title)) }
+                    if !visible.isEmpty || !filter.isEmpty {
+                        Tap("Links","Share files") { desk.push(.outgoing(parent,title)) }
+                    }
                     Tap("Plus","New folder") { newFolder = true }
                 }
                 Tap("Transfer","Transfers") { desk.push(.transfers) }
-                Button(multi ? "Cancel" : "Select") { multi.toggle(); chosen = [] }.foregroundStyle(Color.action).frame(minHeight:44)
-            }.gutters().controlBand()
-            ScrollView {
-                LazyVStack(spacing:8) {
-                    if loading { ProgressView() }
-                    if let error { Notice(error) { Task { await load() } } }
-                    else if !loading && items.isEmpty {
-                        Notice(filter.isEmpty ? "No files here" : "No matching files",filter.isEmpty ? "Use the button below to add files." : "Try a different name.")
+                if multi || !visible.isEmpty {
+                    Button { multi.toggle(); chosen = [] } label: {
+                        Text(multi ? "Cancel" : "Select").optionLabel(selected:multi)
                     }
-                    ForEach(items) { file in
-                        HStack {
-                            FileLine(item:file,open:{ open(file) },more:multi ? nil : { item = file })
-                            if multi && !file.folder {
-                                Button { choose(file) } label: { SelectionDot(on:chosen.contains(file.id)) }
-                            }
+                }
+            }.gutters().controlBand()
+            Group {
+                if !loading && error == nil && visible.isEmpty {
+                    EmptyPage {
+                        if !filter.isEmpty {
+                            EmptyState("EmptyFind","No matching files","Try a different file name.",
+                                       caption:"Clear search") { filter = "" }
+                        } else {
+                            EmptyState("EmptyDirectory",parent == nil ? "No local files" : "This folder is empty",
+                                       parent == nil ? "Import files to keep a copy on this device." :
+                                           "Upload files or create a folder to get started.",featured:true)
                         }
                     }
-                }.gutters()
+                } else {
+                    ScrollView {
+                        VStack(spacing:8) {
+                            if loading { ProgressView() }
+                            if let error { Notice(error) { Task { await load() } } }
+                            if tiles {
+                                LazyVGrid(columns:[GridItem(.adaptive(minimum:133,maximum:246),spacing:12)],spacing:19) {
+                                    ForEach(visible) { file in
+                                        FileTile(item:file,open:{ open(file) },more:{ item = file })
+                                    }
+                                }
+                            } else if !visible.isEmpty {
+                                LazyVStack(spacing:0) {
+                                    ForEach(visible) { file in
+                                        if file.id != visible.first?.id { Divider().padding(.leading,type.isAccessibilitySize ? 0 : 53) }
+                                        HStack(spacing:0) {
+                                            FileLine(item:file,open:{ open(file) },more:multi ? nil : { item = file })
+                                            if multi && !file.folder {
+                                                Button { choose(file) } label: { SelectionDot(on:chosen.contains(file.id)) }
+                                                    .accessibilityLabel(file.name)
+                                                    .accessibilityAddTraits(chosen.contains(file.id) ? .isSelected : [])
+                                            }
+                                        }
+                                    }
+                                }.paperGroup()
+                            }
+                        }.gutters().frame(maxWidth:820).frame(maxWidth:.infinity)
+                    }
+                }
             }.refreshable { await load() }.scrollDismissesKeyboard(.interactively)
         }.safeAreaInset(edge:.bottom) {
             actionBar.gutters().padding(.vertical,6).background(Color.page).controlBand()
@@ -118,7 +159,7 @@ struct Browser: View {
         else { desk.show(file,in:items) }
     }
     func load() async {
-        guard let parent else { desk.reloadDevice(); return }
+        guard let parent else { desk.reloadDevice(); loading = false; return }
         loading = true
         error = nil
         let query = filter
@@ -198,7 +239,7 @@ struct FolderPicker: View {
     }
     func row(_ name: String,_ id: Int64) -> some View {
         Button { target = id } label: {
-            HStack { Glyph("FolderMark",28).foregroundStyle(Color.coral); Text(name); Spacer(); SelectionDot(on:target == id) }
+            HStack(spacing:12) { PrintArt("PineFolder").frame(width:36); Text(name); Spacer(); SelectionDot(on:target == id) }
         }
     }
 }
@@ -230,10 +271,11 @@ struct ItemActions: View {
     var body: some View {
         Panel(item.name) {
             HStack(spacing:12) {
-                Thumb(item:item).frame(width:52)
+                Thumb(item:item).frame(width:49)
                 Text(item.subtitle).font(.footnote).foregroundStyle(Color.muted)
                 Spacer()
             }
+            .paperGroup()
             if let issue { Text(issue).foregroundStyle(Color.risk) }
             switch mode {
             case "delete":

@@ -2,80 +2,144 @@ import SwiftUI
 import StoreKit
 
 struct StorageInfo: View {
+    let opening: Bool
+    var compact = false
     @Environment(Desk.self) var desk
+    @State private var expanded = false
+
     var body: some View {
-        let usage = desk.storage
-        VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Text("Cloud storage").font(.headline)
-                Spacer()
-                Button("Refresh") { Task { await desk.updateProfile(); await desk.refreshHome() } }.foregroundStyle(Color.action)
+        let used = desk.verified ? desk.storage.used : nil
+        let empty = desk.verified && desk.inventory.isEmpty
+        let printed = !compact && !empty && used != nil
+        VStack(alignment:.leading,spacing:10) {
+            if printed, let used {
+                Postcard("PostCottage") {
+                    VStack(alignment:.leading,spacing:7) {
+                        Text("Cloud storage").stamp()
+                        Text(bytes(used)).font(.system(.title,design:.serif,weight:.semibold))
+                            .monospacedDigit().contentTransition(.numericText())
+                        Text(desk.capacity.map { "of \(bytes($0)) used" } ?? "Used")
+                            .font(.footnote.weight(.medium))
+                    }
+                }
             }
-            Text("\(bytes(desk.verified ? usage.used : nil)) of \(bytes(desk.capacity)) used")
-                .font(.title3.weight(.semibold)).monospacedDigit()
-            if let used = usage.used, let limit = desk.capacity, limit > 0, desk.verified {
-                ProgressView(value:min(1,Double(used)/Double(limit))).tint(Color.coral)
-            }
-            Text("Included storage · \(bytes(desk.limits.base))").font(.footnote).foregroundStyle(Color.muted)
-            if desk.member == false {
-                Text("Uploads up to \(bytes(desk.limits.file)) per file at \(bytes(desk.limits.rate))/s · \(desk.limits.links) active shares")
-                    .font(.footnote).foregroundStyle(Color.muted)
-                if desk.ads.canReward {
+            VStack(alignment:.leading,spacing:0) {
+                if !printed {
+                    let summary = usageText(empty:empty,used:used)
+                    ViewThatFits(in:.horizontal) {
+                        HStack(alignment:.firstTextBaseline) {
+                            Text("Cloud storage").font(.callout.bold()).fixedSize()
+                            Spacer(minLength:8)
+                            Text(summary).font(.footnote).monospacedDigit().foregroundStyle(Color.muted).fixedSize()
+                        }
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("Cloud storage").font(.callout.bold())
+                            Text(summary).font(.footnote).monospacedDigit().foregroundStyle(Color.muted)
+                        }
+                    }.padding(.top,11).padding(.bottom,8)
+                    Divider()
+                }
+                if let used, used > 0, let limit = desk.capacity, limit > 0 {
+                    ProgressView(value:min(1,Double(used)/Double(limit)))
+                        .tint(Color.action).padding(.top,12)
+                        .accessibilityLabel("Cloud storage used")
+                }
+                HStack(spacing:12) {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing:7) {
+                            Text("Plan details")
+                            Glyph("Back",11).rotationEffect(.degrees(expanded ? 90 : -90))
+                        }.frame(minHeight:44)
+                    }.accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                    Spacer(minLength:0)
+                    Button("Refresh") {
+                        Task { await desk.updateProfile(); await desk.refreshHome() }
+                    }.frame(minHeight:44)
+                }.foregroundStyle(Color.action).font(.subheadline.bold())
+                if expanded {
+                    VStack(alignment:.leading,spacing:6) {
+                        if let limit = desk.capacity {
+                            Text("Total storage · \(bytes(limit))")
+                        }
+                        if let base = desk.limits.base, base != desk.capacity {
+                            Text("Included storage · \(bytes(base))")
+                        }
+                        if desk.member == false {
+                            Text("Uploads up to \(bytes(desk.limits.file)) per file at \(bytes(desk.limits.rate))/s · \(desk.limits.links) active shares")
+                        }
+                    }.font(.footnote).foregroundStyle(Color.muted).padding(.bottom,12)
+                }
+                if desk.member == false && desk.ads.canReward {
+                    Divider()
                     Button("Watch an ad for \(bytes(desk.limits.reward)) until 04:00 UTC") {
                         Task { await desk.ads.reward() }
                     }.foregroundStyle(Color.action).frame(minHeight:44)
-                    Button("View Plus plans") { desk.push(.plus) }.foregroundStyle(Color.action)
+                    Button("View Plus plans") { desk.push(.plus) }.foregroundStyle(Color.action).frame(minHeight:44)
                 }
-            }
-        }.padding(.vertical,8)
+            }.paperGroup()
+        }
+    }
+    private func usageText(empty: Bool,used: Int64?) -> String {
+        if empty { return "No files yet" }
+        guard let used else {
+            return opening && desk.lastIssue == nil && !desk.verified ? "Checking…" : "Usage unavailable"
+        }
+        return desk.capacity.map { "\(bytes(used)) / \(bytes($0))" } ?? "\(bytes(used)) used"
     }
 }
 
 struct ProfileView: View {
+    let opening: Bool
     @Environment(Desk.self) private var desk
     @Environment(SignIn.self) private var account
+    @Environment(\.dynamicTypeSize) private var type
     @State private var confirm = false
     var body: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:12) {
-                if desk.online {
-                    HStack(spacing:14) {
-                        Glyph("AccountActive",26).foregroundStyle(Color.action)
-                        Text(desk.api.identity?.provider == "apple" ? "Signed in with Apple" : "Signed in with Google").font(.body)
-                    }
-                    ActionRow(desk.member == true ? "Manage Plus" : "View Plus plans",icon:"Plus") { desk.push(.plus) }
-                    Divider()
-                    StorageInfo()
-                    Divider()
-                }
-                ActionRow("Reviews",icon:"Edit") { desk.push(.proof) }
-                TransferLink()
-                Divider()
-                HStack {
-                    Text("Playback speed")
-                    Spacer()
-                    Button("\(Double(desk.record.speed).formatted())×") {
+            VStack(alignment:.leading,spacing:16) {
+                identity
+                if desk.online { StorageInfo(opening:opening) }
+                VStack(spacing:0) {
+                    ActionRow("Reviews",icon:"Edit") { desk.push(.proof) }
+                    Divider().padding(.leading,43)
+                    TransferLink()
+                }.paperGroup()
+                VStack(spacing:0) {
+                    Button {
                         let options: [Float] = [0.75,1,1.25,1.5,2]
                         desk.record.speed = options.first(where: { $0 > desk.record.speed }) ?? 0.75
-                    }.tint(.action).foregroundStyle(Color.action).fontWeight(.semibold).frame(minHeight:44)
-                }
-                Button { desk.record.loop.toggle() } label: {
-                    HStack { Text("Repeat current file"); Spacer(); SelectionDot(on:desk.record.loop) }
-                }
-                Divider()
-                policy("Terms of Use","TERMS_URL")
-                policy("Privacy Policy","PRIVACY_URL")
-                if secure(Setup.value("SITE_URL")) != nil { policy("Website","SITE_URL") }
-                if desk.ads.privacyRequired {
-                    Button("Privacy options") { Task { await desk.ads.privacy() } }.frame(minHeight:44)
-                }
+                    } label: {
+                        HStack {
+                            Text("Playback speed")
+                            Spacer()
+                            Text("\(Double(desk.record.speed).formatted())×")
+                                .font(.callout.bold()).monospacedDigit().foregroundStyle(Color.action)
+                                .padding(.horizontal,12).padding(.vertical,6).background(Color.leaf,in:.capsule)
+                        }.frame(minHeight:54).contentShape(Rectangle())
+                    }
+                    Divider()
+                    Button { desk.record.loop.toggle() } label: {
+                        HStack { Text("Repeat current file"); Spacer(); SelectionDot(on:desk.record.loop) }
+                            .frame(minHeight:54).contentShape(Rectangle())
+                    }
+                }.paperGroup()
+                VStack(spacing:0) {
+                    policy("Terms of Use","TERMS_URL")
+                    Divider().padding(.leading,43)
+                    policy("Privacy Policy","PRIVACY_URL")
+                    if secure(Setup.value("SITE_URL")) != nil { policy("Website","SITE_URL") }
+                    if desk.ads.privacyRequired {
+                        Button("Privacy options") { Task { await desk.ads.privacy() } }.frame(minHeight:44)
+                    }
+                }.paperGroup()
                 if desk.online {
                     MainAction("Sign out",destructive:true) { confirm = true }
                 } else {
                     MainAction("Back to sign in") { account.leaveDevice() }
                 }
-                Text("Stow \(Setup.version)  ·  Test environment").font(.footnote).foregroundStyle(Color.muted)
-            }.gutters().padding(.vertical,12).frame(maxWidth:720).frame(maxWidth:.infinity)
+                Text("Stow \(Setup.version)  ·  Test environment")
+                    .font(.caption).foregroundStyle(Color.muted).frame(maxWidth:.infinity)
+            }.gutters().padding(.vertical,18).frame(maxWidth:620).frame(maxWidth:.infinity)
         }.sheet(isPresented:$confirm) {
             Panel("Sign out?") {
                 Text("Your files in My drive and your subscription will stay with your account.")
@@ -84,15 +148,46 @@ struct ProfileView: View {
             }
         }
     }
+
+    private var identity: some View {
+        let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:12))
+                                      : AnyLayout(HStackLayout(spacing:12))
+        return layout {
+            PrintArt("FoxRest").frame(width:58)
+            VStack(alignment:.leading,spacing:3) {
+                Text(desk.online ? "Signed in with" : "Storage").font(.footnote).foregroundStyle(Color.muted)
+                Text(desk.online ? (desk.api.identity?.provider == "apple" ? "Apple" : "Google") : "This device")
+                    .font(.book)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            if desk.online {
+                Button { desk.push(.plus) } label: {
+                    Text(desk.member == true ? "Manage Plus" : "View Plus").optionLabel(selected:true)
+                }
+            }
+        }.controlBand()
+    }
+
     func policy(_ title: String,_ key: String) -> some View {
         ActionRow(title,icon:"SheetMark") { desk.push(.web(title,key)) }
     }
 }
+
+private struct PlanPrint: View {
+    var body: some View {
+        Postcard("PostField") {
+            VStack(alignment:.leading,spacing:5) {
+                Text("Stow Plus").stamp()
+                Text("10 TB").font(.system(.largeTitle,design:.serif,weight:.bold))
+                Text("Cloud storage").font(.subheadline)
+            }
+        }
+    }
+}
+
 struct Benefits: View {
     let full: Bool
     var body: some View {
         VStack(alignment:.leading,spacing:18) {
-            if full { line("10 TB of cloud storage","Keep work together in My drive.") }
             line("Faster transfers","Upload and download without the free plan’s speed limit.")
             line("No ads","Browse and save without interruptions.")
             line("Save to Photos","Save eligible offline videos to your photo library.")
@@ -117,21 +212,11 @@ struct WelcomeOffer: View {
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 HStack { Spacer(); Button(welcome ? "Skip" : "Later") { desk.endGuide(false) }.frame(minHeight:44) }
+                PlanPrint()
+                Benefits(full:welcome).paperGroup()
                 if welcome {
-                    VStack(alignment:.leading,spacing:16) {
-                        Text("Stow Plus").font(.headline).foregroundStyle(Color.action)
-                        Benefits(full:true)
-                    }.padding(.vertical,8)
-                    Divider()
                     HStack { Text("Free").bold(); Spacer(); Text(bytes(desk.limits.base) + " storage") }
-                        .padding(.vertical,8)
-                } else {
-                    VStack(alignment:.leading,spacing:6) {
-                        Text("10 TB").font(.system(.largeTitle,design:.serif,weight:.semibold)).foregroundStyle(Color.action)
-                        Text("Cloud storage with Stow Plus").font(.headline)
-                    }.padding(.vertical,12)
-                    Divider()
-                    Benefits(full:false)
+                        .padding(.vertical,12).paperGroup()
                 }
             }.gutters().frame(maxWidth:600).frame(maxWidth:.infinity)
         }
@@ -157,7 +242,8 @@ struct PlusPage: View {
             }
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
-                    Benefits(full:true)
+                    PlanPrint()
+                    Benefits(full:true).paperGroup()
                     VStack(spacing:0) {
                         ForEach(Plan.all) { plan in
                             let product = shop.products[plan.id]
@@ -173,11 +259,11 @@ struct PlusPage: View {
                                     }
                                     Spacer()
                                     Text(product?.displayPrice ?? "—").font(.headline)
-                                }.padding(12).background(chosen?.id == plan.id ? Color.soft : Color.well)
+                                }.padding(12).background(chosen?.id == plan.id ? Color.leaf : Color.paper)
                             }.disabled(product == nil || current || next || shop.busy)
                             if plan.id == Plan.all.first?.id { Divider() }
                         }
-                    }.clipShape(.rect(cornerRadius:10))
+                    }.clipShape(.rect(cornerRadius:20))
                     if let pricing = shop.pricing {
                         Text(pricing).font(.subheadline)
                         Button("Refresh prices") { Task { await shop.prices() } }.foregroundStyle(Color.action)

@@ -4,6 +4,7 @@ struct HistoryView: View {
     let returnTo: Tab
     @Environment(Desk.self) var desk
     @State private var selection = Set<String>()
+    @State private var loadedHistory = false
     @State private var confirm = false
     @State private var detail: SharedLink?
     @State private var failure: String?
@@ -15,37 +16,50 @@ struct HistoryView: View {
                 Tap("Back","Back") {
                     selection = []
                     desk.tab = returnTo
-                }
-                if desk.online {
+                }.background(Color.well,in:.circle)
+                if desk.online && !shelf.history.isEmpty {
                     if desk.member == false {
                         Text("\(shelf.activeCount) of \(desk.limits.links) active").font(.subheadline).foregroundStyle(Color.muted)
-                    } else if !shelf.history.isEmpty {
+                    } else {
                         Text("\(shelf.activeCount) active").font(.subheadline).foregroundStyle(Color.muted)
                     }
                     Spacer(minLength:0)
                     Tap("Upload","Share files") { desk.push(.outgoing(0,"My drive")) }
-                    Button(selection == all && !all.isEmpty ? "Clear" : "All") { selection = selection == all ? [] : all }
-                        .disabled(all.isEmpty).foregroundStyle(all.isEmpty ? Color.muted : Color.action)
+                    Button(selection == all ? "Clear" : "All") { selection = selection == all ? [] : all }
+                        .foregroundStyle(Color.action)
                         .font(.headline).frame(minWidth:44,minHeight:44)
-                } else { Spacer() }
+                } else {
+                    Spacer()
+                    if desk.online && shelf.errorText != nil {
+                        Tap("Upload","Share files") { desk.push(.outgoing(0,"My drive")) }
+                    }
+                }
             }.gutters().padding(.top,6).controlBand()
-            ScrollView {
-                VStack(alignment:.leading,spacing:12) {
-                    if !desk.online { Notice("Sign in to share files","You can share items from My drive.",image:"DriveMark") }
-                    else if shelf.working && shelf.history.isEmpty { ProgressView().frame(maxWidth:.infinity) }
-                    else if let issue = shelf.errorText { Notice(issue,image:"Links") { Task { await refresh() } } }
-                    else if shelf.history.isEmpty {
-                        Notice("Nothing shared yet","Choose files or folders from My drive.",image:"FolderMark",caption:"Share files") {
-                            desk.push(.outgoing(0,"My drive"))
+            Group {
+                if shelf.history.isEmpty {
+                    EmptyPage {
+                        if !desk.online {
+                            Notice("Sign in to share files","You can share items from My drive.",image:"DriveMark")
+                        } else if !loadedHistory || shelf.working {
+                            ProgressView().accessibilityLabel("Loading shared files")
+                        } else if let issue = shelf.errorText {
+                            Notice(issue,image:"Links") { Task { await refresh() } }
+                        } else {
+                            EmptyState("EmptyFlight","Nothing shared yet","Choose files or folders from My drive.",
+                                       featured:true,caption:"Share files") { desk.push(.outgoing(0,"My drive")) }
                         }
                     }
-                    LazyVStack(spacing:0) {
-                        ForEach(shelf.history) { link in
-                            linkRow(link)
-                            Divider()
-                        }
+                } else {
+                    ScrollView {
+                        if let issue = shelf.errorText { Notice(issue,image:"Links") { Task { await refresh() } } }
+                        LazyVStack(spacing:0) {
+                            ForEach(shelf.history) { link in
+                                if link.id != shelf.history.first?.id { Divider() }
+                                linkRow(link)
+                            }
+                        }.paperGroup().gutters().frame(maxWidth:820).frame(maxWidth:.infinity)
                     }
-                }.gutters().frame(maxWidth:820).frame(maxWidth:.infinity)
+                }
             }.refreshable { await refresh() }
         }
         .safeAreaInset(edge:.bottom) {
@@ -59,7 +73,12 @@ struct HistoryView: View {
             }
         }
         .onChange(of:selection) { _, selected in shelf.editing = !selected.isEmpty }
-        .task(id:desk.tab) { if desk.tab == .links { await refresh() } }
+        .task(id:desk.tab) {
+            if desk.tab == .links {
+                await refresh()
+                loadedHistory = true
+            }
+        }
         .sheet(item:$detail) { link in LinkResult(link:link,created:false) }
         .sheet(isPresented:$confirm) { confirmation }
     }
@@ -69,9 +88,10 @@ struct HistoryView: View {
         return HStack {
             Button { if selection.isEmpty { detail = link } else { toggle(link.id) } } label: {
                 HStack(spacing:14) {
-                    Glyph("Links",20).foregroundStyle(Color.muted).frame(width:28)
+                    Glyph("Links",18).foregroundStyle(link.usable ? Color.action : Color.muted)
+                        .frame(width:36,height:36).background(link.usable ? Color.leaf : Color.well,in:.circle)
                     VStack(alignment:.leading,spacing:5) {
-                        Text(link.title).font(.body.weight(.medium)).lineLimit(2).truncationMode(.middle)
+                        Text(link.title).font(.callout.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                         Text(link.usable ? "\(count)  ·  \(date)" : "Inactive")
                             .font(.footnote).foregroundStyle(Color.muted)
                     }.multilineTextAlignment(.leading)
@@ -118,42 +138,56 @@ struct PublisherView: View {
     var body: some View {
         VStack(spacing:12) {
             BackBar(title) {
-                Button(ascending ? "Name (A–Z)" : "Name (Z–A)") { ascending.toggle() }
-                    .font(.subheadline).foregroundStyle(Color.muted).frame(minHeight:44)
-                Spacer(minLength:0)
-                Tap(grid ? "List" : "Grid","Change layout") { grid.toggle() }
-                Button(selected == all && !all.isEmpty ? "Clear" : "All") { selected = selected == all ? [] : all }
-                    .foregroundStyle(Color.action).frame(minWidth:44,minHeight:44)
+                if items.isEmpty {
+                    Spacer()
+                } else {
+                    Button(ascending ? "Name (A–Z)" : "Name (Z–A)") { ascending.toggle() }
+                        .font(.subheadline).foregroundStyle(Color.muted).frame(minHeight:44)
+                    Spacer(minLength:0)
+                    Tap(grid ? "List" : "Grid","Change layout") { grid.toggle() }
+                    Button(selected == all ? "Clear" : "All") { selected = selected == all ? [] : all }
+                        .foregroundStyle(Color.action).frame(minWidth:44,minHeight:44)
+                }
             }
-            ScrollView {
-                VStack(spacing:14) {
-                    if parent != 0 {
-                        FolderPath(name:desk.inventory.contains(where:{ $0.node == parent }) ? desk.breadcrumb(parent) : title)
+            if parent != 0 {
+                FolderPath(name:desk.inventory.contains(where:{ $0.node == parent }) ? desk.breadcrumb(parent) : title).gutters()
+            }
+            Group {
+                if loaded && !waiting && issue == nil && items.isEmpty {
+                    EmptyPage {
+                        EmptyState("EmptyDirectory","This folder is empty","Upload a file before sharing it.",
+                                   featured:true,caption:"Open folder") { desk.push(.drive(parent,title)) }
                     }
-                    if waiting { ProgressView() }
-                    if let issue { Notice(issue, image:"Links") { Task { await load() } } }
-                    else if !waiting && items.isEmpty { Notice("This folder is empty","Upload a file to share it.") }
-                    AdaptiveFiles(items:ordered,grid:grid,selected:selected,open:{ item in
-                        if item.folder, let node = item.node { desk.push(.outgoing(node,item.name)) }
-                        else { toggle(item) }
-                    },select:toggle)
-                }.gutters()
+                } else {
+                    ScrollView {
+                        VStack(spacing:14) {
+                            if waiting { ProgressView() }
+                            if let issue { Notice(issue, image:"Links") { Task { await load() } } }
+                            AdaptiveFiles(items:ordered,grid:grid,selected:selected,open:{ item in
+                                if item.folder, let node = item.node { desk.push(.outgoing(node,item.name)) }
+                                else { toggle(item) }
+                            },select:toggle)
+                        }.gutters()
+                    }
+                }
             }.refreshable { await load() }
         }.safeAreaInset(edge:.bottom) {
-            VStack(spacing:10) {
-                if desk.member == false && desk.sharing.activeCount >= desk.limits.links {
-                    Button("Sharing limit reached · View Plus plans") { desk.push(.plus) }.foregroundStyle(Color.action)
-                }
-                Text("Anyone with the link can open the selected items.").foregroundStyle(Color.muted).font(.footnote)
-                MainAction(desk.sharing.working ? "Preparing…" : selected.isEmpty ? "Share" : "Share (\(selected.count))") {
-                    Task {
-                        do {
-                            created = try await desk.sharing.publish(items.filter { selected.contains($0.id) },desk:desk)
-                            finished = true
-                        } catch { issue = error.localizedDescription }
+            if !items.isEmpty {
+                VStack(spacing:10) {
+                    if desk.member == false && desk.sharing.activeCount >= desk.limits.links {
+                        Button("Sharing limit reached · View Plus plans") { desk.push(.plus) }.foregroundStyle(Color.action)
                     }
-                }.disabled(desk.sharing.working || waiting || selected.isEmpty || issue != nil)
-            }.gutters().padding(.vertical,8).background(Color.page).controlBand()
+                    Text("Anyone with the link can open the selected items.").foregroundStyle(Color.muted).font(.footnote)
+                    MainAction(desk.sharing.working ? "Preparing…" : selected.isEmpty ? "Share" : "Share (\(selected.count))") {
+                        Task {
+                            do {
+                                created = try await desk.sharing.publish(items.filter { selected.contains($0.id) },desk:desk)
+                                finished = true
+                            } catch { issue = error.localizedDescription }
+                        }
+                    }.disabled(desk.sharing.working || waiting || selected.isEmpty || issue != nil)
+                }.gutters().padding(.vertical,8).background(Color.page).controlBand()
+            }
         }.task { if !loaded { await load() } }
         .sheet(item:$created,onDismiss:{
             if finished {
@@ -196,7 +230,7 @@ struct LinkResult: View {
                     Spacer()
                     Tap("Copy","Copy link") { UIPasteboard.general.string = link.url.absoluteString; copied = true }
                 }.padField()
-                MainAction("Share…") { share = true }
+                MainAction("Share") { share = true }
             } else { Text("These files are no longer shared.") }
             MainAction("Done",secondary:true) { dismiss() }
         }.sheet(isPresented:$share) { SharePanel(items:[link.url]) }

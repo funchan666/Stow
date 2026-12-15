@@ -10,52 +10,66 @@ struct TransfersView: View {
     var body: some View {
         VStack(spacing:14) {
             BackBar("Transfers") {
-                Button("Transfers") { offline = false }.frame(maxWidth:.infinity,minHeight:44)
-                    .fontWeight(offline ? .regular : .semibold)
-                    .foregroundStyle(offline ? Color.muted : Color.action)
-                    .accessibilityAddTraits(offline ? [] : .isSelected)
-                Button("Offline") { offline = true }.frame(maxWidth:.infinity,minHeight:44)
-                    .fontWeight(offline ? .semibold : .regular)
-                    .foregroundStyle(offline ? Color.action : Color.muted)
-                    .accessibilityAddTraits(offline ? .isSelected : [])
+                Button { offline = false } label: {
+                    Text("Transfers").frame(maxWidth:.infinity).optionLabel(selected:!offline)
+                }.accessibilityAddTraits(offline ? [] : .isSelected)
+                Button { offline = true } label: {
+                    Text("Offline").frame(maxWidth:.infinity).optionLabel(selected:offline)
+                }.accessibilityAddTraits(offline ? .isSelected : [])
             }
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:14) {
-                    if !offline && queue.rows.contains(where:{ $0.state == .complete }) {
-                        Button("Clear completed") { queue.clear() }.foregroundStyle(Color.action)
-                            .frame(maxWidth:.infinity,minHeight:44,alignment:.trailing)
-                    }
-                    if desk.member == false {
-                        Button { desk.push(.plus) } label: {
-                            HStack {
-                                Text("Speed up transfers with Plus").font(.subheadline.weight(.medium))
-                                Spacer()
-                                Glyph("Back",18).rotationEffect(.degrees(180))
-                            }.foregroundStyle(Color.action).frame(minHeight:44)
-                        }
-                    }
+            let empty = offline ? queue.offline.isEmpty : queue.rows.isEmpty
+            if empty {
+                EmptyPage {
                     if offline {
-                        if queue.offline.isEmpty { Notice("No offline files","In My drive, open the menu next to a file and choose Save offline.",image:"DeviceMark") }
-                        ForEach(queue.offline) { item in
-                            FileLine(item:item,open:{ desk.show(item,in:queue.offline) },more:{ selected = item })
-                        }
-                    } else if queue.rows.isEmpty {
-                        Notice("No transfers yet","Track uploads and downloads here.",image:"Transfer",caption:"Browse files") {
-                            desk.path = []; desk.tab = .files
+                        EmptyState("EmptyDirectory","No offline files",
+                                   desk.online ? "In My drive, open a file’s menu and choose Save offline." :
+                                       "Sign in to save files from My drive for offline use.",
+                                   featured:true,caption:"Browse files") {
+                            desk.path = []
+                            desk.tab = .files
                         }
                     } else {
-                        ForEach(Array(queue.rows.reversed())) { job in taskView(job) }
+                        EmptyState("EmptyFlight","No transfers yet","Uploads and downloads will appear here.",
+                                   featured:true,caption:"Browse files") {
+                            desk.path = []
+                            desk.tab = .files
+                        }
                     }
-                }.gutters().frame(maxWidth:820).frame(maxWidth:.infinity)
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:14) {
+                        if !offline && queue.rows.contains(where:{ $0.state == .complete }) {
+                            Button("Clear completed") { queue.clear() }.foregroundStyle(Color.action)
+                                .frame(maxWidth:.infinity,minHeight:44,alignment:.trailing)
+                        }
+                        if desk.member == false {
+                            Button { desk.push(.plus) } label: {
+                                HStack {
+                                    Text("Speed up transfers with Plus").font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    Glyph("Back",18).rotationEffect(.degrees(180))
+                                }.foregroundStyle(Color.action).frame(minHeight:44).paperGroup()
+                            }
+                        }
+                        if offline {
+                            ForEach(queue.offline) { item in
+                                FileLine(item:item,open:{ desk.show(item,in:queue.offline) },more:{ selected = item }).paperGroup()
+                            }
+                        } else {
+                            ForEach(Array(queue.rows.reversed())) { job in taskView(job).paperGroup() }
+                        }
+                    }.gutters().frame(maxWidth:820).frame(maxWidth:.infinity)
+                }
             }
         }.sheet(item:$selected) { item in OfflineActions(item:item).environment(desk) }
     }
     func taskView(_ job: Transfer) -> some View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:12) {
-                Thumb(item:job.item).frame(width:56)
+                Thumb(item:job.item).frame(width:43)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(job.item.name).lineLimit(1).truncationMode(.middle).font(.headline)
+                    Text(job.item.name).lineLimit(2).truncationMode(.middle).font(.callout.weight(.semibold))
                     Text((job.uploading ? "Upload" : "Download") + "  ·  " + job.state.rawValue.capitalized)
                         .font(.footnote).foregroundStyle(Color.muted)
                 }
@@ -74,7 +88,7 @@ struct TransfersView: View {
             }
             if job.state == .running {
                 if let total = job.total, total > 0 {
-                    ProgressView(value:min(1,Double(job.transferred)/Double(total))).tint(Color.coral)
+                    ProgressView(value:min(1,Double(job.transferred)/Double(total))).tint(Color.action)
                     Text(bytes(job.transferred) + " / " + bytes(total)).font(.caption).monospacedDigit()
                 } else { Text(bytes(job.transferred)).font(.caption) }
             }

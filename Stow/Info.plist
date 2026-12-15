@@ -17,7 +17,11 @@
 </array>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UIUserInterfaceStyle</key><string>Light</string>
-<key>UILaunchScreen</key><dict><key>UIColorName</key><string>PageTone</string></dict>
+<key>UILaunchScreen</key><dict>
+<key>UIColorName</key><string>PageTone</string>
+<key>UIImageName</key><string>FoxRest</string>
+<key>UIImageRespectsSafeAreaInsets</key><true/>
+</dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Stow saves the video you select to your photo library.</string>
 <key>GIDClientID</key><string>$(GOOGLE_IOS)</string>

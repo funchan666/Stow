@@ -22,55 +22,65 @@ struct Incoming: View {
     var selected: [Entry] { items.filter { !excluded.contains($0.id) } }
     var ids: Set<String> { Set(selected.map(\.id)) }
     var body: some View {
+        let canSelect = loaded && failure == nil && !items.isEmpty
         VStack(spacing:8) {
             BackBar(name) {
-                if loaded && failure == nil {
+                if canSelect {
                     Text("\(selected.count) selected").font(.subheadline).foregroundStyle(Color.muted)
                 }
                 Spacer(minLength:0)
-                Tap(grid ? "List" : "Grid","Change layout") { grid.toggle() }
-                if loaded && failure == nil && !items.isEmpty {
+                if canSelect {
+                    Tap(grid ? "List" : "Grid","Change layout") { grid.toggle() }
                     Button(selected.count == items.count ? "Clear" : "All") {
                         excluded = selected.count == items.count ? Set(items.map(\.id)) : []
                         intended = nil
                     }.foregroundStyle(Color.action).fontWeight(.medium).frame(minWidth:44,minHeight:44)
                 }
             }
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    if loading { ProgressView().frame(maxWidth:.infinity).padding() }
-                    if let failure {
-                        Notice(failure) { Task { await load() } }
-                    } else if !loading {
-                        if !name.isEmpty && name != "Shared files" { FolderPath(name:name) }
-                        if items.count == 1 && items.first?.video == true {
-                            Text("Save this video to My drive to watch it.").foregroundStyle(Color.muted)
-                        }
-                        if items.isEmpty { Notice("This folder is empty") }
-                        AdaptiveFiles(items:items,grid:grid,selected:ids,open:open,select:{ entry in
-                            intended = nil
-                            if !excluded.insert(entry.id).inserted { excluded.remove(entry.id) }
-                        })
+            if !loading && failure == nil && !name.isEmpty && name != "Shared files" {
+                FolderPath(name:name).gutters()
+            }
+            Group {
+                if loaded && !loading && failure == nil && items.isEmpty {
+                    EmptyPage {
+                        EmptyState("EmptyDirectory","This folder is empty","There’s nothing to save yet.",
+                                   featured:true,caption:"Refresh") { Task { await load() } }
                     }
-                }.gutters()
+                } else {
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:16) {
+                            if loading { ProgressView().frame(maxWidth:.infinity).padding() }
+                            if let failure {
+                                Notice(failure) { Task { await load() } }
+                            } else if !loading {
+                                if items.count == 1 && items.first?.video == true {
+                                    Text("Save this video to My drive to watch it.").foregroundStyle(Color.muted)
+                                }
+                                AdaptiveFiles(items:items,grid:grid,selected:ids,open:open,select:{ entry in
+                                    intended = nil
+                                    if !excluded.insert(entry.id).inserted { excluded.remove(entry.id) }
+                                })
+                            }
+                        }.gutters()
+                    }
+                }
             }.refreshable { if !busy { await load() } }
         }
         .safeAreaInset(edge:.bottom) {
-            if loaded && failure == nil {
+            if canSelect {
                 VStack(alignment:.leading,spacing:8) {
-                    Divider()
-                    Text("Save to").font(.footnote).foregroundStyle(Color.muted)
+                    Text("Save to").stamp()
                     Button { modal = .target } label: {
                         HStack {
-                            Glyph("DriveMark",34).foregroundStyle(Color.coral)
+                            PrintArt("PineFolder").frame(width:47)
                             VStack(alignment:.leading,spacing:3) {
                                 Text(desk.breadcrumb(target)).font(.headline).lineLimit(2).truncationMode(.middle)
                                 Text("\(bytes(try? sumBytes(selected.map(\.size)))) required  ·  \(bytes(desk.storage.available)) available")
                                     .font(.footnote).foregroundStyle(Color.muted)
                             }
                             Spacer()
-                            Glyph("Back",20).rotationEffect(.degrees(180))
-                        }.multilineTextAlignment(.leading)
+                            Glyph("Back",14).rotationEffect(.degrees(180))
+                        }.multilineTextAlignment(.leading).padding(.vertical,6).paperGroup()
                     }
                     if let writeIssue { Text(writeIssue).font(.footnote).foregroundStyle(Color.risk) }
                     MainAction(busy ? "Checking space…" : selected.isEmpty ? "Save" : "Save (\(selected.count))") { intended = nil; prepare() }

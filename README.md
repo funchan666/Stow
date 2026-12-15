@@ -1,18 +1,30 @@
 # Stow · 沙盒交接
 
-[打开 Stow.xcodeproj](Stow.xcodeproj) · [工程定义](project.yml) · [沙盒配置](Config/Sandbox.xcconfig) · [新版静态稿](Design/UI/Archive/Home-Links-Light.png) · [原创素材索引](Design/Runtime/Index.png)
+[打开 Stow.xcodeproj](Stow.xcodeproj) · [工程定义](project.yml) · [沙盒配置](Config/Sandbox.xcconfig) · [新版六屏图](Design/Overview/Stow-Empty.png) · [空状态与插画](Design/Woodcut/Quiet/Art.md) · [底栏图标](Design/Runtime/Dock-Small.png) · [原创素材索引](Design/Runtime/Index.png)
 
 这是面向文件交付与审阅的原生 SwiftUI 客户端。用户可以把照片、影片和文档组成一组，按顺序审阅，记录要保留、修改或搁置的文件，再导出审阅单。审阅决定、备注和进度保存在本机，分享云端文件不会带上这些记录。
 
+## 底栏与收藏
+
+底栏的四个页面是 **Recents、Files、Starred、Account**。中间的加号保留当前页面，登录后可选上传到 My drive 根目录、导入本机或在根目录新建文件夹。本机模式直接打开文件选择器。上传到子文件夹时，先进入目标目录，再点 **Upload files**。
+
+**Recents** 顶部显示最近记录中的文件，点 **Open file** 回到预览。首次打开且没有内容时，**Add files** 和底栏加号共用同一入口。登录后可用 **All / Drive / Device** 筛选当前的最近记录。右上角的 **Plus** 打开会员页面。**Files** 集中显示可用位置，松林文件夹打开云盘，飞鸟文件夹打开本机。**Account → Plan details** 展开容量和套餐限制。
+
+**Starred** 为空时，点 **Browse files** 就能回到文件页。收藏第一份文件后，网格、搜索和审阅操作随内容出现。收藏和目录都能切到列表，目录进入多选时自动改用列表。大字号时将主操作和文件名优先排在可读位置。网格中的星标和更多菜单分开操作。
+
+在文件菜单选择 **Add to Starred**，或在预览时点星标。收藏支持本机文件、云端文件与文件夹、已下载的离线副本。只在本机按环境和账户记录标识，不复制文件或同步收藏。现有文件列表加载后才显示对应收藏。
+
+**Recents** 和 **Starred** 可以按先后顺序、名称或大小排列。在 **Starred** 中按文件名查找，点 **To review** 只看尚未记录审阅决定的文件。底部的 **Review** 按当前筛选和排序打开这一组文件，跳过文件夹。文件访问与预览权限沿用原逻辑。
+
 ## 核心操作
 
-1. 无需登录的路径可以从 **Open local files → Files → On this device → Import to this device** 开始。选两份以上支持预览的文件，点 **Select**，勾选后点 **Review**。本机独立空间与各个登录账户分开保存。
-2. 下滑打开下一份，上滑返回上一份。第一次有相邻文件可翻时，橙色文件袋会从对应边缘展开，露出相邻文件名和小图。可以直接接着拖动。越过切换距离时触发一次选择反馈，松手打开，退回阈值以内松手则取消。照片从本机按显示尺寸解码，云视频使用封面。引导不启动相邻文件的播放器或原件下载。
+1. 无需登录的路径可以从 **Use local files → Files → On this device → Import files** 开始。选两份以上支持预览的文件，点 **Select**，勾选后点 **Review**。本机独立空间与各个登录账户分开保存。
+2. 下滑打开下一份，上滑返回上一份。第一次有相邻文件可翻时，落日印花文件夹会从对应边缘展开，露出相邻文件名和小图。可以直接接着拖动。越过切换距离时触发一次选择反馈，松手打开，退回阈值以内松手则取消。照片从本机按显示尺寸解码，云视频使用封面。引导不启动相邻文件的播放器或原件下载。
 3. 图片和文档在预览就绪后提示，影音等实际播放后才提示。长文档从左右边缘滑动换文件，正文仍可滚动。视频下方留给进度条。开启减弱动态效果时提供静态指示，VoiceOver 可用 **Previous** 和 **Next**。单文件不展示教学。
-4. 点铅笔选 **Keep / Revise / Hold**，填备注并保存。从 **Files → Review sheet** 过滤、回看，或 **Export all reviews as CSV** 导出全部决定。此路径用来说明交付物的用途，未在设备上执行。
+4. 点铅笔或底部的 **Review file**，选 **Keep / Revise / Hold**，填备注并保存。从 **Files → Reviews** 或 **Account → Reviews** 过滤、回看，点 **Export all reviews (.csv)** 导出全部决定。此路径用来说明交付物的用途，未在设备上执行。
 5. 云端功能需要测试账户。**My drive → Upload files** 支持系统文件选择器多选。文件先复制到本机，整批校验单件大小、排队占用和剩余空间。可在 **Transfers** 查看进度、取消或重试。当前为前台串行队列，中断后保留任务，上传重试前应核对云端结果。
-6. **Links** 对应 [LT 对接 UI 的分享画板](https://www.figma.com/design/LbCyJ0BI2CUGKzjw5fBTgD/LT-%E5%AF%B9%E6%8E%A5-UI?node-id=741-1295) 的四个状态。可查看历史、勾选并批量撤销、进入云端目录选文件或文件夹、创建后复制链接或调起系统分享。撤销链接保留原文件。创建前刷新有效链接和库存，含锁定子项的父目录也不能发出。
-7. 收到他人文件的入口是首页 **Search / Paste** 或 `stow://open?link=<短码>`。每层目录默认全选，预检容量，匹配已有副本，分批转存。没保存的文件先提示保存，保存后再校验副本权限。没有配置 Universal Links。
+6. 从云端文件菜单点 **Share**，或进入 **Files → Shared by me**，可查看分享记录、选择云端文件或文件夹、创建后复制链接或调起系统分享。勾选记录后点 **Stop sharing** 批量撤销，保留原文件。四个交互状态见 [LT 对接 UI 的分享画板](https://www.figma.com/design/LbCyJ0BI2CUGKzjw5fBTgD/LT-%E5%AF%B9%E6%8E%A5-UI?node-id=741-1295)。创建前刷新有效链接和库存，含锁定子项的父目录也不能发出。
+7. 收到他人文件的入口是首页 **Search files / Paste** 或 `stow://open?link=<短码>`。每层目录默认全选，预检容量，匹配已有副本，分批转存。没保存的文件先提示保存，保存后再校验副本权限。没有配置 Universal Links。
 
 ## 工程和环境
 
@@ -45,9 +57,10 @@
 
 ## 设计、实现和核对范围
 
-- 保留 [16B 黑樱桃桌面图标](Stow/Assets.xcassets/AppIcon.appiconset/Stow.png)。应用界面固定为暖白浅色。移除各页的导航标题，首行用于搜索、筛选和选择。路径、文件名、底部标签和操作确认文案保留。[首页和链接页](Design/UI/Archive/Home-Links-Light.png) 展示静态设计方向，图中示例数据不进应用。旧版 [16 号选型稿](Design/UI/16/README.md) 仅保留设计过程。
-- Brandkit、Claude Design 和 Garden 的 GPT Image 2 用于定色与制作原创标记，Minimalist 用于控制图形、留白和层级。云盘与本机使用云和手机镂空剪影，普通目录以波浪开口区分。列表和手势提示共用文件缩略图规则。本机图片使用文件本身，云视频仅展示服务返回的实际封面，缺图或其他格式显示扩展名。没有可用格式名时用单色纸张标记。没有预置影视海报、场记板或风景样图。
-- UI Design Reference、UI Taste、Impeccable、Design Mobile Apps 和 iOS 27 Design 用于文件名层级、列表密度和操作区。SwiftUI Expert 与 SwiftUI Animation 用于状态、手势和转场。Duo 用于容器宽度、安全区、遮挡和键盘适配，切换窗口时保留导航、已选文件和播放器实例。
+- [空状态六屏图](Design/Overview/Stow-Empty.png) 是设计稿。前两屏为会话恢复和登录，第三至第五屏展示登录后的空账户，第六屏为本机模式。登录协议默认为未勾选。系统启动屏使用居中的狐狸，会话恢复时显示 Stow 字标。保留 [16B 桌面图标](Stow/Assets.xcassets/AppIcon.appiconset/Stow.png)。
+- 米白底色配灰松绿控件，狐狸和选中星标用少量赤陶色。文件夹通过松林与飞鸟区分。文件类型图标和横幅在原生视图中降低饱和度，真实照片和视频封面保留原色。
+- [空状态与插画](Design/Woodcut/Quiet/Art.md) 包含本版的 6 张空状态图和 5 张更新的插画。无示例文件、预置审阅或收藏。空目录、筛选无匹配、加载中和请求失败分别呈现。云盘核实为空后收起进度条，实际容量仍可在 **Plan details** 查看。在线共享集合和传输队列照常显示真实内容。
+- Claude Design、Redesign 和 Garden GPT Image 2 用于布局重构、图形与配色。UI Design Reference、UI Taste、Impeccable、Design Mobile Apps 和 iOS 27 Design 用于界面层级和交互。底栏由 SwiftUI 实现，选中背景随位置切换，跟随系统减弱动态效果设置。通过 Duo 和 SwiftUI Expert 核对容器宽度、字号变化、安全区和折叠遮挡。
 - 网盘包、Dev God 和 Dev Expert 指导接口核对和模块边界。`Desk` 管理账户工作区，`Storage` 统一处理权限和容量，`TransferQueue` 串行传输，`LinkShelf` 管理链接，`Checkout` 跟进订单。离线支持普通文件与部分未加密的点播 HLS。直播、加密、字节范围或含外部轨道的播放列表不保证可离线。
 - 已静态查看源码、工程引用、配置、资源与 Git 变更。未编译、运行测试、启动模拟器、安装真机、验证 Duo 折叠或发起服务联调。登录、播放、广告、支付、上传和分享都未通过运行验证。
 - 本包以跨媒体逐项审阅、分类回看和可导出的交付单区分基础网盘用途。正式分发前仍要核对独立身份、隐私声明、商品、账户删除、举报与屏蔽服务，以及与同类应用的重复度。当前未接账号删除和举报屏蔽接口，不能据此判断审核结果。

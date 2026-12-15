@@ -102,26 +102,42 @@ struct PreviewScreen: View {
         }
         .safeAreaInset(edge:.top,spacing:0) {
             if uiVisible || voiceOver || player == nil {
-                HStack {
-                    Tap("Close","Close preview") { dismiss() }
+                HStack(spacing:4) {
+                    Tap("Close","Close preview") { dismiss() }.background(Color.well,in:.circle)
                     VStack(alignment:.leading,spacing:3) {
-                        Text(file.name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                        Text("\(index+1) / \(queue.items.count)").font(.caption).foregroundStyle(Color.muted)
+                        Text(file.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                        Text("\(index+1) / \(queue.items.count)").monospacedDigit().font(.caption).foregroundStyle(Color.muted)
                     }
-                    Spacer()
+                    .padding(.leading,7)
+                    Spacer(minLength:0)
+                    if file.node != nil || file.local != nil {
+                        StarControl(item:file,compact:true)
+                    }
                     Tap("Edit","Review file") { teaching = false; player?.pause(); note = true }
+                        .foregroundStyle(Color.action).background(Color.leaf,in:.circle)
                 }.gutters().padding(.vertical,4).background(Color.page).controlBand()
             }
         }
         .safeAreaInset(edge:.bottom,spacing:0) {
             if uiVisible || voiceOver || player == nil {
-                HStack(spacing:10) {
-                    Button("Previous") { step(-1) }.frame(minHeight:44).disabled(index == 0).opacity(index == 0 ? 0.45 : 1)
-                    Spacer()
-                    Text(desk.record.proof[file.id]?.decision ?? "Review").font(.footnote).foregroundStyle(Color.action)
-                    Spacer()
-                    Button("Next") { step(1) }.frame(minWidth:44,minHeight:44).disabled(index == queue.items.count-1).opacity(index == queue.items.count-1 ? 0.45 : 1)
-                }.font(.headline).frame(minHeight:48).gutters().background(Color.page).controlBand()
+                HStack(spacing:8) {
+                    Tap("Back","Previous") { step(-1) }
+                        .background(Color.well,in:.circle).disabled(index == 0).opacity(index == 0 ? 0.4 : 1)
+                    Spacer(minLength:0)
+                    Button {
+                        teaching = false
+                        player?.pause()
+                        note = true
+                    } label: {
+                        Text(desk.record.proof[file.id]?.decision ?? "Review file")
+                            .optionLabel(selected:desk.record.proof[file.id] == nil)
+                    }
+                    Spacer(minLength:0)
+                    Tap("Back","Next") { step(1) }.rotationEffect(.degrees(180))
+                        .background(Color.well,in:.circle)
+                        .disabled(index == queue.items.count-1).opacity(index == queue.items.count-1 ? 0.4 : 1)
+                }.padding(.vertical,8).gutters().frame(maxWidth:580)
+                    .frame(maxWidth:.infinity).background(Color.page).controlBand()
             }
         }.foregroundStyle(Color.ink).background(Backdrop()).preferredColorScheme(.light)
         .task(id:file.id) { await prepare() }
@@ -349,7 +365,7 @@ private struct FilePocket: View {
                         .frame(width:43,height:39)
                         .rotationEffect(.degrees(Double(progress) * (down ? 9 : -9)))
                         .offset(x:16 * progress,y:(down ? 1 : -1) * 8 * progress)
-                    Glyph("FolderMark",32).foregroundStyle(Color.coral)
+                    PrintArt("SunFolder").frame(width:38)
                         .offset(x:-23 * progress,y:(down ? -1 : 1) * 6 * progress)
                 }.frame(width:80,height:55).accessibilityHidden(true)
             }
@@ -360,7 +376,8 @@ private struct FilePocket: View {
             }.layoutPriority(1)
         }
         .padding(.horizontal,16).padding(.vertical,8)
-        .background(Color.paper,in:.rect(cornerRadius:10))
+        .background(ready ? Color.leaf : Color.paper,in:.rect(cornerRadius:20))
+        .shadow(color:Color.ink.opacity(0.10),radius:10,y:3)
         .frame(maxWidth:400)
     }
 }
@@ -401,14 +418,18 @@ struct ReviewEditor: View {
     let item: Entry
     @Environment(Desk.self) var desk
     @Environment(\.dismiss) var dismiss
+    @Environment(\.dynamicTypeSize) private var type
     @State private var decision = "Keep"
     @State private var text = ""
     var body: some View {
         Panel("Review file") {
-            Text(item.name).lineLimit(2)
-            HStack {
+            Text(item.name).lineLimit(2).truncationMode(.middle).foregroundStyle(Color.muted)
+            let layout = type >= .xxLarge ? AnyLayout(VStackLayout(spacing:5)) : AnyLayout(HStackLayout(spacing:5))
+            layout {
                 ForEach(["Keep","Revise","Hold"],id:\.self) { label in
-                    MainAction(label,secondary:decision != label) { decision = label }
+                    Button { decision = label } label: {
+                        Text(label).frame(maxWidth:.infinity).optionLabel(selected:decision == label)
+                    }.accessibilityAddTraits(decision == label ? .isSelected : [])
                 }
             }
             TextField("Add a note (optional)",text:$text,axis:.vertical).lineLimit(2...6).padField()
@@ -428,45 +449,57 @@ struct ReviewList: View {
     @State private var export: URL?
     var body: some View {
         VStack {
-            BackBar("Reviews") {
-                ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:16) {
-                        ForEach(["All","Keep","Revise","Hold"],id:\.self) { value in
-                            Button(value) { key = value }
-                                .font(.body.weight(key == value ? .semibold : .regular))
-                                .foregroundStyle(key == value ? Color.action : Color.muted)
-                                .frame(minWidth:44,minHeight:44)
-                                .accessibilityAddTraits(key == value ? .isSelected : [])
-                        }
+            if desk.record.proof.isEmpty {
+                BackBar("Reviews") { Spacer() }
+                EmptyPage {
+                    EmptyState("EmptyNotes","No reviews yet","Open a file and choose Review file to add a note or decision.",
+                               featured:true,caption:"Browse files") {
+                        desk.path = []
+                        desk.tab = .files
                     }
                 }
-            }
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    Divider()
-                    let ids = desk.record.proof.keys.filter { key == "All" || desk.record.proof[$0]?.decision == key }.sorted()
-                    let pool = desk.devices + desk.inventory + desk.transfers.offline
-                    let files = ids.compactMap { id in pool.first(where:{ $0.id == id }) }
-                    if ids.isEmpty { Notice("No reviews yet","Open a file and tap the pencil to add a decision or note.",image:"Edit") }
-                    ForEach(ids,id:\.self) { id in
-                        if let decision = desk.record.proof[id] {
-                            Button {
-                                if let item = files.first(where:{ $0.id == id }) { desk.show(item,in:files) }
-                                else { desk.message("The original file is unavailable.") }
-                            } label: {
-                                VStack(alignment:.leading,spacing:5) {
-                                    Text(decision.decision).foregroundStyle(Color.action).font(.footnote.bold())
-                                    Text(decision.title).font(.headline)
-                                    Text(decision.comment).foregroundStyle(Color.muted)
-                                }.frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading).padding(.vertical,6)
+            } else {
+                BackBar("Reviews") {
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:5) {
+                            ForEach(["All","Keep","Revise","Hold"],id:\.self) { value in
+                                Button { key = value } label: {
+                                    Text(value).optionLabel(selected:key == value)
+                                }
+                                    .accessibilityAddTraits(key == value ? .isSelected : [])
                             }
                         }
                     }
-                }.gutters()
+                }
+                ScrollView {
+                    VStack(alignment:.leading,spacing:16) {
+                        let ids = desk.record.proof.keys.filter { key == "All" || desk.record.proof[$0]?.decision == key }.sorted()
+                        let pool = desk.devices + desk.inventory + desk.transfers.offline
+                        let files = ids.compactMap { id in pool.first(where:{ $0.id == id }) }
+                        if ids.isEmpty {
+                            EmptyState("EmptyNotes","No matching reviews","Try a different decision.",
+                                       caption:"Show all reviews") { key = "All" }
+                        }
+                        ForEach(ids,id:\.self) { id in
+                            if let decision = desk.record.proof[id] {
+                                Button {
+                                    if let item = files.first(where:{ $0.id == id }) { desk.show(item,in:files) }
+                                    else { desk.message("The original file is unavailable.") }
+                                } label: {
+                                    VStack(alignment:.leading,spacing:5) {
+                                        Text(decision.decision).stamp()
+                                        Text(decision.title).font(.book).lineLimit(2).truncationMode(.middle)
+                                        if !decision.comment.isEmpty { Text(decision.comment).font(.callout).foregroundStyle(Color.muted) }
+                                    }.frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading).padding(.vertical,10).paperGroup()
+                                }
+                            }
+                        }
+                    }.gutters()
+                }
+                MainAction("Export all reviews (.csv)") {
+                    do { export = try desk.exportProof() } catch { desk.report(error) }
+                }.gutters().controlBand()
             }
-            MainAction("Export all reviews (.csv)") {
-                do { export = try desk.exportProof() } catch { desk.report(error) }
-            }.disabled(desk.record.proof.isEmpty).gutters().controlBand()
         }.sheet(isPresented:Binding(get:{export != nil},set:{if !$0 { export = nil }})) {
             if let export { SharePanel(items:[export]) }
         }
