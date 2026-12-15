@@ -1,0 +1,23 @@
+// Both configurations use the shared Ecloud test environment. Never distribute this identity.
+API_HOST = devapi.io-jp.com
+API_PREFIX = /app-api/ecloud
+TENANT = Stow
+PRODUCT_BUNDLE_IDENTIFIER = im.seex.lobo
+BUSINESS_PACKAGE = $(PRODUCT_BUNDLE_IDENTIFIER)
+GOOGLE_IOS = 660966125696-tb9dsase81nfptg0hd9s2g0dro4e5r78.apps.googleusercontent.com
+GOOGLE_CALLBACK = com.googleusercontent.apps.660966125696-tb9dsase81nfptg0hd9s2g0dro4e5r78
+AD_APP = ca-app-pub-3940256099942544~1458002511
+SKU_FIRST = coins_1.99
+SKU_SECOND = conis_4.99
+ORDER_FIRST = 999
+ORDER_SECOND = 9999
+TERMS_URL =
+PRIVACY_URL =
+SITE_URL =
+// Provisional 1.4 sandbox contract only. Free-tier values may be overridden by quotaConfig.
+UPLOAD_ROUTE = resource/upload
+LINK_ROUTE = resource/share
+UPLOAD_BYTES_PER_SECOND = 37500
+UPLOAD_MAX_BYTES = 100000000
+ACTIVE_LINKS = 3
+#include? "Sandbox.local.xcconfig"

@@ -1,0 +1,7 @@
+**/xcuserdata/
+.DS_Store
+.build/
+DerivedData/
+Config/*.local.xcconfig
+*.xcuserstate
+.ai-memory/
