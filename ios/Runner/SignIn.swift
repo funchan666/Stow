@@ -70,7 +70,7 @@ import GoogleSignIn
         }
         try await current.api.logOff()
         guard desk === current else { throw CancellationError() }
-        current.clearActivity()
+        current.clearActivity(deletingAccount:true)
         signOut()
     }
     private func expire(_ current: Session) {

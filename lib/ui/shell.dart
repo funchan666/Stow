@@ -526,7 +526,7 @@ Widget reviewLine(BuildContext c, Desk d) => line(
   () => go(c, const Reviews()),
   detail: d.proofs.isEmpty
       ? 'Select files to review them together.'
-      : 'Read notes or export a CSV.',
+      : 'Follow up on changes or export notes.',
 );
 
 class Locations extends StatelessWidget {

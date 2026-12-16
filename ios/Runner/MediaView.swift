@@ -98,9 +98,7 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
             vc.allowsPictureInPicturePlayback = true
             vc.videoGravity = .resizeAspect
             try attach(vc)
-            if let seconds = desk.record.progress[fileID], seconds > 1 {
-                av.seek(to:CMTime(seconds:seconds,preferredTimescale:600))
-            }
+            position(av, at:number(args["startAt"]), resume:desk.record.progress[fileID])
             timeObserver = av.addPeriodicTimeObserver(forInterval:CMTime(seconds:3,preferredTimescale:600),queue:.main) { [weak self] _ in
                 Task { @MainActor in self?.remember() }
             }
@@ -118,7 +116,24 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
             event("ready")
         }
     }
-    func pause(tag: String?) { if self.tag == tag { player?.pause() } }
+    private func position(_ player: AVPlayer, at cue: Int64?, resume: Double?) {
+        if let cue {
+            // An explicit review point takes precedence even at the start of a clip.
+            player.seek(to:CMTime(seconds:Double(cue), preferredTimescale:600),
+                        toleranceBefore:.zero, toleranceAfter:.zero)
+        } else if let resume, resume > 1 {
+            player.seek(to:CMTime(seconds:resume, preferredTimescale:600))
+        }
+    }
+    func pause(tag: String?) -> Int? {
+        guard self.tag == tag, let player else { return nil }
+        player.pause()
+        guard let item = player.currentItem, item.status == .readyToPlay,
+              item.duration.isNumeric else { return nil }
+        let seconds = player.currentTime().seconds
+        guard seconds.isFinite, seconds >= 0, seconds < item.duration.seconds else { return nil }
+        return Int(seconds)
+    }
     private func observe() {
         guard let player else { return }
         if player.currentItem?.status == .failed { event("failed"); timer?.invalidate() }

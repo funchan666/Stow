@@ -59,6 +59,7 @@ private struct ReceiptBinding: Codable {
                 if case .verified(let tx) = update { await self?.deliver(tx) }
             }
         }
+        Task { [weak self] in await self?.recover() }
         storeUpdates = Task { [weak self] in
             for await _ in Storefront.updates {
                 guard !Task.isCancelled else { return }
@@ -108,7 +109,8 @@ private struct ReceiptBinding: Codable {
         do {
             await collectTransactions()
             for await result in Transaction.unfinished {
-                if case .verified(let tx) = result, tx.productID == plan.id {
+                if case .verified(let tx) = result, tx.productID == plan.id,
+                   tx.environment == .sandbox, !tx.isUpgraded, tx.revocationDate == nil {
                     throw Issue("A purchase is pending. Restore purchases to check it.")
                 }
             }
@@ -176,7 +178,7 @@ private struct ReceiptBinding: Codable {
         guard delivery.insert(tx.id).inserted else { return true }
         defer { delivery.remove(tx.id) }
         guard let token = tx.appAccountToken else {
-            status = "The App Store purchase has no Stow order reference. Contact support before buying again."
+            status = "This purchase has no Stow order reference. Check the original Stow account before buying again."
             return false
         }
         let key = "order." + token.uuidString
@@ -190,7 +192,7 @@ private struct ReceiptBinding: Codable {
             return false
         }
         guard binding.sandbox, binding.product == tx.productID, binding.uuid == token else {
-            status = "The subscription doesn’t match this order. Contact support before buying again."
+            status = "The subscription doesn’t match this order. Check Manage subscriptions before buying again."
             return false
         }
         do {
@@ -200,11 +202,13 @@ private struct ReceiptBinding: Codable {
                 UserDefaults.standard.set(true,forKey:flag)
             }
             if !current { await tx.finish() }
-            guard desk.online else { return false }
+            guard desk.online, !Task.isCancelled else { return false }
             await desk.updateProfile()
+            guard desk.online, !Task.isCancelled else { return false }
             status = desk.member == true ? "Plus is active." : "Purchase confirmed. Syncing access."
             return desk.member != true
         } catch {
+            guard desk.online, !Task.isCancelled else { return false }
             status = "Payment received. Restore to retry verification."
             return false
         }

@@ -220,20 +220,36 @@ class Account extends StatelessWidget {
               ),
             ]),
             gap,
-            group([
-              line(
-                'Terms of Use',
-                'SheetMark',
-                () => go(c, const Policy('TERMS_URL')),
-              ),
-              line(
-                'Privacy Policy',
-                'SheetMark',
-                () => go(c, const Policy('PRIVACY_URL')),
-              ),
-              if (state.info['SITE_URL'] != null)
-                line('Website', 'Links', () => go(c, const Policy('SITE_URL'))),
-            ], indent: 38),
+            FutureBuilder<bool>(
+              future: d.tab == 3 ? d.canRateApp : null,
+              builder: (context, snapshot) => group([
+                line(
+                  'Terms of Use',
+                  'SheetMark',
+                  () => go(c, const Policy('TERMS_URL')),
+                ),
+                line(
+                  'Privacy Policy',
+                  'SheetMark',
+                  () => go(c, const Policy('PRIVACY_URL')),
+                ),
+                if (state.info['SITE_URL'] != null)
+                  line(
+                    'Website',
+                    'Links',
+                    () => go(c, const Policy('SITE_URL')),
+                  ),
+                if (snapshot.data == true)
+                  line(
+                    'Rate Stow',
+                    'StarTab',
+                    () => d.run(() async {
+                      await d.api.call('writeReview');
+                    }),
+                    detail: 'Write a review on the App Store',
+                  ),
+              ], indent: 38),
+            ),
             if (d.online) ...[
               gap,
               group([
@@ -369,9 +385,9 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
             gap,
             inset(
               Text(
-                'Stow will clear your saved sign-in, searches, recent activity '
-                'and playback positions here. Files and reviews stored on this '
-                'device won’t be erased.',
+                'Stow will clear your saved sign-in, local link history, '
+                'searches, recent activity and playback positions. The current '
+                'review batch will end. Files and reviews on this device will stay.',
                 style: small,
               ),
               6,

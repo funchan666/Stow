@@ -2,12 +2,66 @@ import Flutter
 import UIKit
 import StoreKit
 
+// One history per installation, shared by local mode and signed-in accounts.
+struct RatingHistory {
+    private let defaults: UserDefaults
+    private let firstUse = "Stow.rating.firstUse"
+    private let lastRequest = "Stow.rating.lastRequest"
+    private let lastVersion = "Stow.rating.lastVersion"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func openedWorkspace(at date: Date = Date()) {
+        if defaults.object(forKey:firstUse) == nil { defaults.set(date, forKey:firstUse) }
+    }
+
+    func canRequest(version: String, now: Date = Date()) -> Bool {
+        guard !version.isEmpty, defaults.string(forKey:lastVersion) != version,
+              let first = defaults.object(forKey:firstUse) as? Date,
+              now.timeIntervalSince(first) >= 86400 else { return false }
+        guard let last = defaults.object(forKey:lastRequest) as? Date else { return true }
+        return now.timeIntervalSince(last) >= 180 * 86400
+    }
+
+    // StoreKit never tells us whether the prompt appeared or a rating was submitted.
+    func recordRequest(version: String, at date: Date = Date()) {
+        defaults.set(version, forKey:lastVersion)
+        defaults.set(date, forKey:lastRequest)
+    }
+}
+
 @MainActor final class StowBridge {
     let account = SignIn()
     let files = DeviceFiles()
     weak var media: MediaView?
     private var channel: FlutterMethodChannel?
     private var geometry: Map = [:]
+    private let ratings = RatingHistory()
+    private var ratingURL: URL?
+
+    private func hasRatingLink() async -> Bool {
+        if ratingURL != nil { return true }
+        guard let result = try? await AppTransaction.shared,
+              case .verified(let app) = result, app.environment == .production,
+              app.bundleID == Bundle.main.bundleIdentifier,
+              let id = app.appID, id > 0 else { return false }
+        ratingURL = URL(string:"https://apps.apple.com/app/id\(id)?action=write-review")
+        return ratingURL != nil
+    }
+
+    private func requestRating(_ desk: Session) {
+        guard ratings.canRequest(version:Setup.version),
+              !account.busy, !account.deletingAccount, !desk.covered,
+              !desk.billing.busy, !desk.ads.presenting, !desk.ads.loading,
+              !desk.ads.canOfferInterstitial,
+              let window = account.window, window.isKeyWindow,
+              let root = window.rootViewController, root.presentedViewController == nil,
+              let scene = window.windowScene, scene.activationState == .foregroundActive else { return }
+        ratings.recordRequest(version:Setup.version)
+        AppStore.requestReview(in:scene)
+    }
 
     func install(_ registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name:"stow/ios",binaryMessenger:registrar.messenger())
@@ -96,8 +150,19 @@ import StoreKit
             if args["clearActivity"] as? Bool == true { desk.clearActivity() }
             if desk.online { account.signOut() } else { account.leaveDevice() }
             return accountState()
-        case "pause": media?.pause(tag:str(args["tag"])); return nil
-        case "workspace": return try desk.readWorkspace()
+        case "pause": return media?.pause(tag:str(args["tag"]))
+        case "workspace":
+            let workspace = try desk.readWorkspace()
+            ratings.openedWorkspace()
+            return workspace
+        case "canRateApp": return await hasRatingLink()
+        case "requestRating": requestRating(desk); return nil
+        case "writeReview":
+            guard let ratingURL, await UIApplication.shared.open(ratingURL) else {
+                throw Issue("Could not open the App Store. Please try again.")
+            }
+            ratings.recordRequest(version:Setup.version)
+            return nil
         case "save": try desk.save(args); return nil
         case "state": return desk.snapshot()
         case "visibility":
@@ -155,7 +220,6 @@ import StoreKit
             return nil
         case "start":
             desk.billing.observe()
-            await desk.billing.recover()
             await desk.updateProfile()
         case "refresh": await desk.updateProfile()
         case "consent":

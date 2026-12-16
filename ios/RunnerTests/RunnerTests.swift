@@ -2,6 +2,28 @@ import XCTest
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+    func testRatingRequestsRespectFirstUseVersionAndCooldown() throws {
+        let suite = "Stow.ratings.tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let history = RatingHistory(defaults:defaults)
+        let start = Date(timeIntervalSince1970:1_700_000_000)
+        let day: TimeInterval = 86400
+        let eligible = start.addingTimeInterval(day)
+        XCTAssertFalse(history.canRequest(version:"1.0", now:start))
+        history.openedWorkspace(at:start)
+        XCTAssertFalse(history.canRequest(version:"1.0", now:eligible.addingTimeInterval(-1)))
+        history.openedWorkspace(at:eligible)
+        XCTAssertTrue(history.canRequest(version:"1.0", now:eligible))
+        history.recordRequest(version:"1.0", at:eligible)
+
+        let reopened = RatingHistory(defaults:defaults)
+        let next = eligible.addingTimeInterval(180 * day)
+        XCTAssertFalse(reopened.canRequest(version:"1.0", now:next))
+        XCTAssertFalse(reopened.canRequest(version:"1.1", now:next.addingTimeInterval(-1)))
+        XCTAssertTrue(reopened.canRequest(version:"1.1", now:next))
+    }
+
     @MainActor func testLogOffIsBoundToTheCurrentMember() async throws {
         let anonymous = Gateway()
         defer { anonymous.close() }
@@ -53,6 +75,26 @@ final class RunnerTests: XCTestCase {
         let batch = try XCTUnwrap(Gateway.requestFields([["items":[fields]]]) as? [Map])
         let items = try XCTUnwrap(batch.first?["items"] as? [[String:String]])
         XCTAssertEqual(items.first,["lang":"zh-Hans-CN","query":" input + draft "])
+    }
+
+    func testReviewBatchIsOptionalAndExportNeverFallsBackToAllFiles() throws {
+        var original = Record()
+        original.proof = [
+            "a": Proof(title:"Alpha", decision:"Keep", comment:""),
+            "b": Proof(title:"Beta", decision:"Hold", comment:""),
+            "c": Proof(title:"Gamma", decision:"Revise", comment:"Private")
+        ]
+        let older = try JSONEncoder().encode(original)
+        var record = try JSONDecoder().decode(Record.self, from:older)
+        XCTAssertNil(record.proof["a"]?.changes)
+        record.proof["b"]?.changes = [ReviewChange(note:"Cut", seconds:0, done:false)]
+        XCTAssertNil(record.reviewBatch)
+        XCTAssertTrue(record.reviewsForExport(batch:true).isEmpty)
+        record.reviewBatch = ["b","pending","a"]
+        let saved = try JSONDecoder().decode(Record.self, from:JSONEncoder().encode(record))
+        XCTAssertEqual(saved.proof["b"]?.changes?.first?.seconds, 0)
+        XCTAssertEqual(saved.reviewsForExport(batch:true).map(\.title), ["Beta","Alpha"])
+        XCTAssertEqual(saved.reviewsForExport(batch:false).map(\.title), ["Alpha","Beta","Gamma"])
     }
 
     func testRegistrationSignals() {

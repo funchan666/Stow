@@ -689,8 +689,23 @@ class _RecentsState extends State<Recents> {
             .where((e) => recentIds.contains(e.id) && items.contains(e))
             .firstOrNull;
     final remaining = items.where((e) => e != last).toList();
+    final changes = ChangeList(d.proofs);
+    final batch = d.batchIds;
     final headers = <Widget>[
-      if (d.batchIds.isNotEmpty) group([batchLine(c, d)]),
+      if (batch.isNotEmpty || pool.isNotEmpty || changes.open.isNotEmpty)
+        group([
+          if (batch.isNotEmpty)
+            batchLine(c, d)
+          else if (pool.isNotEmpty)
+            line(
+              'Start a review',
+              'SheetMark',
+              () => chooseReview(c, d),
+              detail: 'Mark files and track changes by timestamp.',
+            ),
+          if (changes.open.isNotEmpty)
+            changesLine(c, changes),
+        ], indent: 38),
       if (last != null) _resumeFile(c, last, items, opened != null),
       if (d.transfers.pending > 0) group([transferLine(c, d)]),
       if (d.problem != null) failed(d.problem!, () => d.run(d.refresh)),
@@ -767,9 +782,9 @@ class _RecentsState extends State<Recents> {
                     : Empty(
                         'EmptyRecent',
                         'No recent files',
-                        'Add files to review them together and export your notes.',
-                        action: d.picking ? 'Importing…' : 'Add files',
-                        tap: d.picking ? null : () => addFiles(c),
+                        'Review files on this device. Mark changes at specific moments in video or audio.',
+                        action: d.picking ? 'Importing…' : 'Import to review',
+                        tap: d.picking ? null : () => chooseReview(c, d, fromDevice: true),
                         feature: headers.isEmpty,
                       ),
               ),

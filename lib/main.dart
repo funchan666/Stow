@@ -21,6 +21,7 @@ part 'ui/safety.dart';
 part 'ui/plus.dart';
 part 'ui/preview.dart';
 part 'ui/review_batch.dart';
+part 'ui/changes.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +55,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   Desk? deleting;
   String? notice, pending, toast;
   Timer? timer;
+  Timer? _ratingTimer;
   @override
   void initState() {
     super.initState();
@@ -68,12 +70,14 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     channel.setMethodCallHandler(null);
     timer?.cancel();
+    _ratingTimer?.cancel();
     desk?.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _ratingTimer?.cancel();
     final d = desk;
     if (state != AppLifecycleState.resumed ||
         d == null ||
@@ -116,6 +120,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
 
   void message(String value) {
     if (!mounted) return;
+    _ratingTimer?.cancel();
     timer?.cancel();
     setState(() => toast = value);
     timer = Timer(const Duration(seconds: 4), () {
@@ -196,6 +201,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   }
 
   void adopt(Json value) {
+    _ratingTimer?.cancel();
     info = value;
     notice = text(value['notice']);
     if (value['layout'] != null) layoutInfo.value = fields(value['layout']);
@@ -245,6 +251,40 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       route(Incoming(link), 'incoming/$link'),
       (r) => r.isFirst,
     );
+  }
+
+  // A brief quiet period on the result screen. Never queue a request for later.
+  void scheduleRating(BuildContext source, Desk d) {
+    final page = ModalRoute.of(source);
+    bool eligible() =>
+        mounted &&
+        source.mounted &&
+        page?.isCurrent == true &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        desk == d &&
+        d.active &&
+        !busy &&
+        !d.opening &&
+        !d.picking &&
+        d.transfers.pending == 0 &&
+        !d.sharing.busy &&
+        pending == null &&
+        toast == null &&
+        deleting == null &&
+        prompting == null &&
+        d.profile['pendingAd'] != true &&
+        d.profile['adBusy'] != true &&
+        d.profile['plusBusy'] != true;
+    if (!eligible()) return;
+    _ratingTimer?.cancel();
+    _ratingTimer = Timer(const Duration(seconds: 2), () async {
+      if (!eligible()) return;
+      try {
+        await d.api.call('requestRating');
+      } catch (_) {
+        // An optional StoreKit prompt must never turn a completed task into an error.
+      }
+    });
   }
 
   void schedulePrompt() {
@@ -353,7 +393,12 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              child!,
+              Listener(
+                onPointerDown: (_) => _ratingTimer?.cancel(),
+                onPointerMove: (_) => _ratingTimer?.cancel(),
+                onPointerSignal: (_) => _ratingTimer?.cancel(),
+                child: child!,
+              ),
               if (toast != null)
                 Positioned(
                   top: MediaQuery.paddingOf(context).top + 10,
@@ -399,6 +444,7 @@ class _Routes extends NavigatorObserver {
   String? top;
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    owner._ratingTimer?.cancel();
     top = topRoute.settings.name;
     final d = owner.desk;
     if (d == null || !d.online || !d.active) return;

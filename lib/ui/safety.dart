@@ -20,7 +20,8 @@ class PrivacySafety extends StatelessWidget {
             stackOf([
               Text('On this device', style: heading),
               Text(
-                'These settings and reports stay with this account on this device.',
+                'Reports and review notes stay on this device unless you share them. '
+                'Cloud uploads and shared files use your account.',
                 style: small,
               ),
             ], gap: 6),
@@ -85,7 +86,7 @@ class PrivacySafety extends StatelessWidget {
                 if (await confirm(
                   c,
                   'Clear activity and sign out?',
-                  'This clears searches, recently opened items and playback positions '
+                  'This clears searches, recent activity, playback positions and the current review batch '
                   'on this device. Transfers will stop. Your account, files, reviews, '
                   'hidden shares and subscription will stay in place.',
                   'Clear and sign out',

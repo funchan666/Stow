@@ -18,9 +18,8 @@ import UIKit
     var loading = false
 
     init(_ desk: Session) { self.desk = desk; super.init() }
-    private func available(_ type: Int) -> String? {
-        guard let desk, desk.online, desk.member == false, ready, !changingPrivacy,
-              ConsentInformation.shared.canRequestAds,
+    private func placement(_ type: Int) -> (id: String, interval: Double)? {
+        guard let desk, desk.online, desk.member == false,
               let app = Bundle.main.object(forInfoDictionaryKey:"GADApplicationIdentifier") as? String,
               let publisher = app.components(separatedBy:"~").first,
               let ads = desk.remote["adList"] as? [Map] else { return nil }
@@ -29,12 +28,16 @@ import UIKit
                   let unit = placement["config"] as? Map, str(unit["appId"]) == app,
                   let id = str(unit["adUnitId"]), id.hasPrefix(publisher+"/"),
                   id.range(of:"^ca-app-pub-[0-9]+/[0-9]+$",options:.regularExpression) != nil else { continue }
-            let interval = Double(number(placement["displayInterval"]) ?? 0) * 60
-            let previous = UserDefaults.standard.double(forKey:desk.key+".lastAd.\(type)")
-            if type != 5 && Date().timeIntervalSince1970-previous < interval { return nil }
-            return id
+            return (id, Double(number(placement["displayInterval"]) ?? 0) * 60)
         }
         return nil
+    }
+    private func available(_ type: Int) -> String? {
+        guard let desk, ready, !changingPrivacy, consentChecked,
+              ConsentInformation.shared.canRequestAds, let slot = placement(type) else { return nil }
+        let previous = UserDefaults.standard.double(forKey:desk.key+".lastAd.\(type)")
+        if type != 5 && Date().timeIntervalSince1970-previous < slot.interval { return nil }
+        return slot.id
     }
     var canReward: Bool {
         guard let desk else { return false }
@@ -54,23 +57,28 @@ import UIKit
             try desk.api.check()
             guard let controller = account?.presenter else { return }
             try await ConsentForm.loadAndPresentIfRequired(from:controller)
+            try desk.api.check()
             consentChecked = true
         } catch { consentChecked = false }
         await refreshEligibility()
     }
     func refreshEligibility() async {
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-        guard let desk, desk.online, desk.member == false, consentChecked,
+        // Keep privacy choices available even when there is no eligible placement.
+        guard let desk, consentChecked, [1, 3, 5].contains(where: { placement($0) != nil }),
               ConsentInformation.shared.canRequestAds else {
             ready = false
             return
         }
         guard !ready else { return }
-        let config = MobileAds.shared.requestConfiguration
+        let ads = MobileAds.shared
+        ads.disableSDKCrashReporting()
+        ads.disableMediationInitialization()
+        let config = ads.requestConfiguration
         config.publisherPrivacyPersonalizationState = .disabled
         config.setPublisherFirstPartyIDEnabled(false)
         config.maxAdContentRating = .general
-        _ = await MobileAds.shared.start()
+        _ = await ads.start()
         ready = desk.online && desk.member == false && consentChecked &&
             ConsentInformation.shared.canRequestAds
     }

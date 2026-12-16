@@ -383,7 +383,11 @@ class _PublisherState extends State<Publisher> {
       final entries = await d.api.tree(parent: widget.parent);
       await d.reload();
       files = entries;
+      final previousCount = selected.length;
       selected.retainAll(entries.map((e) => e.id));
+      if (selected.length != previousCount) {
+        error = 'Some selected items are no longer here. Check the list before creating a link.';
+      }
       await d.sharing.refresh();
     } catch (e) {
       error = explain(e);

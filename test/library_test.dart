@@ -114,6 +114,117 @@ void main() {
     expect(desk.strings('searches'), [' draft ']);
   });
 
+  test('Photos is free for imported videos and eligible offline copies', () {
+    final local = Entry(id: 'v', name: 'v.mov', local: 'Local/v.mov');
+    final offline = Entry(
+      id: 'offline:cloud:17',
+      name: 'v.mov',
+      local: 'Offline/folder/v.mov',
+    );
+    final playlist = Entry(
+      id: 'offline:cloud:18',
+      name: 'stream.mp4',
+      local: 'Offline/folder/index.m3u8',
+    );
+    desk.profile['member'] = false;
+    expect(desk.canSaveToPhotos(offline), isTrue);
+    expect(desk.canSaveToPhotos(playlist), isFalse);
+    expect(desk.canSaveToPhotos(device), isFalse);
+    desk.profile['online'] = false;
+    expect(desk.canSaveToPhotos(local), isTrue);
+    expect(desk.canSaveToPhotos(offline), isFalse);
+  });
+
+  test('A review batch resumes in order and only includes its own decisions', () async {
+    final folder = Entry(id: 'folder', name: 'Drafts', folder: true);
+    desk.record['proof'] = {
+      cloud.id: {'decision': 'Keep'},
+      'outside': {'decision': 'Revise'},
+    };
+    await desk.setReviewBatch([folder, cloud, device, cloud]);
+    expect(desk.saved['record']['reviewBatch'], [cloud.id, device.id]);
+    final batch = desk.reviewBatch;
+    expect(batch.files, [cloud, device]);
+    expect(batch.reviewed, 1);
+    expect(batch.next, device);
+    expect(batch.kept, [cloud]);
+    expect(batch.canShare, isTrue);
+    desk.storage.locked.add(17);
+    expect(desk.reviewBatch.unavailable, 1);
+    expect(desk.reviewBatch.canShare, isFalse);
+    await desk.setReviewBatch(const []);
+    expect(desk.reviewBatch.files, isEmpty);
+    expect(desk.proofs.length, 2);
+  });
+
+  test('Keep sharing never drops a local or different-folder selection', () async {
+    final other = Entry(id: 'cloud:19', name: 'more', node: 19, parent: 5);
+    desk.inventory[19] = other;
+    desk.record['proof'] = {
+      for (final e in [device, cloud, other]) e.id: {'decision': 'Keep'},
+    };
+    await desk.setReviewBatch([cloud, device]);
+    expect(desk.reviewBatch.canShare, isFalse);
+    desk.rejectWrite = true;
+    await expectLater(desk.setReviewBatch([other]), throwsA(Issue.space));
+    expect(desk.batchIds, [cloud.id, device.id]);
+    desk.rejectWrite = false;
+    await desk.setReviewBatch([cloud, other]);
+    expect(desk.reviewBatch.canShare, isFalse);
+  });
+
+  test('Change handoff is scoped, ordered and excludes private review notes', () {
+    desk.record['proof'] = {
+      device.id: {
+        'title': 'Film.mov',
+        'decision': 'Revise',
+        'comment': 'Internal only',
+        'changes': encodeChanges([
+          (note: 'Trim', seconds: 0, done: false),
+          (note: 'Done already', seconds: 43, done: true),
+          (note: 'Fade out', seconds: 3612, done: false),
+        ]),
+      },
+      cloud.id: {
+        'title': 'Draft.pdf',
+        'decision': 'Revise',
+        'changes': encodeChanges([(note: 'Fix page 2', seconds: null, done: false)]),
+      },
+      'legacy': {'title': 'Old', 'decision': 'Keep', 'comment': 'Old note'},
+    };
+    final file = ChangeList(desk.proofs, ids: [device.id]);
+    expect(file.handoff, 'Film.mov\n- [00:00] Trim\n- [01:00:12] Fade out');
+    final batch = ChangeList(desk.proofs, ids: [cloud.id, device.id, cloud.id]);
+    expect(batch.handoff, 'Draft.pdf\n- Fix page 2\n\n${file.handoff}');
+    expect(batch.done.single.change.note, 'Done already');
+    expect(ChangeList(desk.proofs, ids: []).total, 0);
+    expect(ChangeList(desk.proofs).total, 4);
+  });
+
+  test('Change completion is reversible and survives a failed write', () async {
+    desk.record['proof'] = {
+      device.id: {
+        'title': 'Photo',
+        'decision': 'Revise',
+        'comment': 'Keep private',
+        'changes': encodeChanges([(note: 'Crop', seconds: null, done: false)]),
+      },
+    };
+    ChangeList current() => ChangeList(desk.proofs);
+    final item = current().open.single;
+    desk.rejectWrite = true;
+    await expectLater(desk.toggleChange(item), throwsA(Issue.space));
+    expect(current().open.single, item);
+    desk.rejectWrite = false;
+    await desk.toggleChange(item);
+    expect(() => current().handoff, throwsA(isA<Issue>()));
+    await expectLater(desk.toggleChange(item), throwsA(isA<Issue>()));
+    await desk.toggleChange(current().done.single);
+    expect(current().open.single, item);
+    expect(desk.proof(device.id)['comment'], 'Keep private');
+    expect(desk.proof(device.id)['decision'], 'Revise');
+  });
+
   test('Review next wraps and skips duplicates and unsaved shares', () {
     final share = Entry(id: 'share:one', name: 'one', source: 'one');
     final files = [device, cloud, share, cloud];

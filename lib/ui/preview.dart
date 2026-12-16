@@ -5,6 +5,8 @@ Future<void> preview(
   Entry file,
   List<Entry> list, {
   ValueChanged<Entry>? onMissing,
+  bool fromBatch = false,
+  int? startAt,
 }) async {
   final files = list.where((e) => !e.folder).toList();
   final index = files.indexWhere((f) => f.id == file.id);
@@ -27,7 +29,11 @@ Future<void> preview(
   FocusScope.of(context).unfocus();
   final blocked = await Navigator.push<Entry>(
     context,
-    route<Entry>(Preview(files, index), 'preview', full: true),
+    route<Entry>(
+      Preview(files, index, fromBatch: fromBatch, startAt: startAt),
+      'preview',
+      full: true,
+    ),
   );
   if (blocked == null || !context.mounted || !desk.active) return;
   if (desk.isLocked(blocked)) {
@@ -38,9 +44,17 @@ Future<void> preview(
 }
 
 class Preview extends StatefulWidget {
-  const Preview(this.files, this.initial, {super.key});
+  const Preview(
+    this.files,
+    this.initial, {
+    this.fromBatch = false,
+    this.startAt,
+    super.key,
+  });
   final List<Entry> files;
   final int initial;
+  final int? startAt;
+  final bool fromBatch;
   @override
   State<Preview> createState() => _PreviewState();
 }
@@ -235,21 +249,36 @@ class _PreviewState extends State<Preview> {
       teaching = false;
       controls = true;
     });
+    int? playhead;
     if (player && ready)
       await d.run(() async {
-        await d.api.call('pause', {'tag': tag});
+        playhead = count(await d.api.call('pause', {'tag': tag}));
       });
-    bool stillHere() => mounted && d.active && current == index &&
+    bool stillHere() =>
+        mounted &&
+        d.active &&
+        current == index &&
         ModalRoute.isCurrentOf(context) == true;
     try {
       if (!stillHere()) return;
       final progress = d.reviewProgress(widget.files, current);
+      final returnToBatch = widget.fromBatch && progress.next == null;
       final advance = await panel<bool>(
         context,
         'Review file',
-        (c) => ReviewEditor(d, widget.files[current], progress),
+        (c) => ReviewEditor(
+          d,
+          widget.files[current],
+          progress,
+          returnToBatch: returnToBatch,
+          playhead: playhead,
+        ),
       );
       if (advance != true || !stillHere()) return;
+      if (returnToBatch) {
+        Navigator.pop(context);
+        return;
+      }
       final next = d.reviewProgress(widget.files, current).next;
       if (next != null) step(next - current);
     } finally {
@@ -300,6 +329,8 @@ class _PreviewState extends State<Preview> {
         'session': d.api.session,
         'id': item.id,
         'play': player,
+        if (player && index == widget.initial && widget.startAt != null)
+          'startAt': widget.startAt,
         'local': local?.local,
         'url': remote,
       },
@@ -601,9 +632,18 @@ class _PreviewState extends State<Preview> {
 }
 
 class ReviewEditor extends StatefulWidget {
-  const ReviewEditor(this.desk, this.item, this.progress, {super.key});
+  const ReviewEditor(
+    this.desk,
+    this.item,
+    this.progress, {
+    required this.returnToBatch,
+    this.playhead,
+    super.key,
+  });
   final Desk desk;
   final Entry item;
+  final bool returnToBatch;
+  final int? playhead;
   final ({int reviewed, int total, int? next}) progress;
   @override
   State<ReviewEditor> createState() => _ReviewEditorState();
@@ -613,11 +653,16 @@ class _ReviewEditorState extends State<ReviewEditor> {
   late final previous = widget.desk.proof(widget.item.id);
   late String decision = previous['decision'] ?? 'Keep';
   late final notes = TextEditingController(text: previous['comment'] ?? '');
+  late final changes = changesIn(previous);
+  final draft = TextEditingController();
+  bool timed = true, expanded = false;
   String? problem;
   bool busy = false;
+  bool get canAdvance => widget.progress.next != null || widget.returnToBatch;
   @override
   void dispose() {
     notes.dispose();
+    draft.dispose();
     super.dispose();
   }
 
@@ -629,10 +674,17 @@ class _ReviewEditorState extends State<ReviewEditor> {
     if (remove) {
       data.remove(item.id);
     } else {
+      final pending = draft.text.trim();
+      final updated = <ReviewChange>[
+        ...changes,
+        if (pending.isNotEmpty)
+          (note: pending, seconds: timed ? widget.playhead : null, done: false),
+      ];
       data[item.id] = {
         'title': item.name,
         'decision': decision,
         'comment': notes.text,
+        if (updated.isNotEmpty) 'changes': encodeChanges(updated),
       };
     }
     try {
@@ -673,17 +725,73 @@ class _ReviewEditorState extends State<ReviewEditor> {
           ),
       ],
     ),
-    field(notes, 'Add a note (optional)', lines: 6),
+    if (decision == 'Revise' || draft.text.trim().isNotEmpty)
+      stackOf([
+        field(draft, 'What needs to change?', lines: 4),
+        if (widget.playhead != null)
+          Press(
+            busy ? null : () => setState(() => timed = !timed),
+            Row(
+              children: [
+                dot(timed),
+                space,
+                Expanded(
+                  child: Text(
+                    'Attach ${timecode(widget.playhead!)}',
+                    style: strong,
+                  ),
+                ),
+              ],
+            ),
+            selected: timed,
+          ),
+        Text('Save to add this request to your change list.', style: small),
+      ], gap: 6),
+    field(notes, 'Review note for the CSV (optional)', lines: 5),
+    if (changes.isNotEmpty)
+      link(
+        expanded
+            ? 'Hide saved changes'
+            : 'View saved changes (${changes.length})',
+        () => setState(() => expanded = !expanded),
+      ),
+    if (expanded && changes.isNotEmpty)
+      group([
+        for (final (index, change) in changes.indexed)
+          inset(
+            stackOf([
+              Text(change.note, style: body),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(changeLabel(change), style: small),
+                  link(
+                    'Remove',
+                    busy ? null : () => setState(() => changes.removeAt(index)),
+                    color: risk,
+                  ),
+                ],
+              ),
+            ], gap: 0),
+            0,
+            6,
+          ),
+      ]),
     if (problem != null) Text(problem!, style: small.copyWith(color: risk)),
-    if (widget.progress.next != null)
+    if (canAdvance)
       primary(
-        busy ? 'Saving…' : 'Save & review next',
+        busy
+            ? 'Saving…'
+            : widget.returnToBatch
+            ? 'Save & view batch'
+            : 'Save & review next',
         busy ? null : () => save(advance: true),
       ),
     primary(
-      busy && widget.progress.next == null ? 'Saving…' : 'Save review',
+      busy && !canAdvance ? 'Saving…' : 'Save review',
       busy ? null : () => save(),
-      secondary: widget.progress.next != null,
+      secondary: canAdvance,
     ),
     if (previous.isNotEmpty)
       link(
@@ -694,7 +802,7 @@ class _ReviewEditorState extends State<ReviewEditor> {
                 if (await confirm(
                       c,
                       'Delete review?',
-                      'This removes the decision and note for this file.',
+                      'This removes the decision, note and all changes for this file.',
                       'Delete',
                     ) &&
                     mounted)
@@ -773,7 +881,9 @@ class _ReviewsState extends State<Reviews> {
                     padding: const EdgeInsets.all(18),
                     itemCount: ids.length,
                     itemBuilder: (ctx, i) {
-                      final proof = mapOf(proofs[ids[i]]), file = index[ids[i]];
+                      final id = ids[i];
+                      final proof = mapOf(proofs[id]), file = index[id];
+                      final changes = ChangeList(proofs, ids: [id]);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: group([
@@ -802,6 +912,8 @@ class _ReviewsState extends State<Reviews> {
                               10,
                             ),
                           ),
+                          if (changes.total > 0)
+                            changesLine(c, changes, ids: [id]),
                         ]),
                       );
                     },

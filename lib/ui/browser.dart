@@ -163,8 +163,12 @@ Future<bool> queueUpload(
   }
 }
 
-Future<void> pickFiles(BuildContext c, Desk d, {int? target}) async {
-  final added = await queueUpload(c, d, () => d.pick(target: target));
+Future<List<Entry>> pickFiles(BuildContext c, Desk d, {int? target}) async {
+  List<Entry> items = const [];
+  final added = await queueUpload(c, d, () async {
+    items = await d.pick(target: target);
+    return items.isNotEmpty;
+  });
   if (added &&
       target != null &&
       d.active &&
@@ -172,6 +176,7 @@ Future<void> pickFiles(BuildContext c, Desk d, {int? target}) async {
       ModalRoute.isCurrentOf(c) == true) {
     await go(c, const Transfers());
   }
+  return items;
 }
 
 Future<bool> uploadFiles(BuildContext c, Desk d, List<Entry> files) async {

@@ -8,6 +8,28 @@ class Transfers extends StatefulWidget {
 
 class _TransfersState extends State<Transfers> {
   bool offline = false;
+  Transfer? _observed;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final d = watch(context);
+    final queue = d.transfers;
+    final last = _observed;
+    _observed = offline || ModalRoute.isCurrentOf(context) != true
+        ? null
+        : queue.current;
+    // Restored history and opening an already finished queue aren't completions.
+    if (!offline &&
+        queue.current == null &&
+        last != null &&
+        last.state == 'complete' &&
+        queue.jobs.contains(last) &&
+        queue.jobs.every((job) => job.state == 'complete')) {
+      app(context).scheduleRating(context, d);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = watch(context), q = d.transfers;
@@ -42,7 +64,10 @@ class _TransfersState extends State<Transfers> {
       actions: [
         link(
           offline ? 'Transfers' : 'Offline files',
-          () => setState(() => offline = !offline),
+          () => setState(() {
+            offline = !offline;
+            _observed = offline ? null : q.current;
+          }),
         ),
       ],
     );

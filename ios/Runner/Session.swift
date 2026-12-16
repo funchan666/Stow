@@ -20,6 +20,11 @@ struct Record: Codable {
     var speed: Float = 1
     var loop = false
     var pendingSaves: [String:[String]] = [:]
+
+    func reviewsForExport(batch: Bool) -> [Proof] {
+        if batch { return (reviewBatch ?? []).compactMap { proof[$0] } }
+        return proof.values.sorted { $0.title < $1.title }
+    }
 }
 func registrationFlag(_ fields: Map, firstAccess: Date? = nil) -> Bool? {
     for key in ["isNewUser", "newUser", "isNew"] {
@@ -32,6 +37,12 @@ struct Proof: Codable {
     var title: String
     var decision: String
     var comment: String
+    var changes: [ReviewChange]?
+}
+struct ReviewChange: Codable {
+    let note: String
+    let seconds: Int?
+    let done: Bool
 }
 struct Limits {
     static let gb: Int64 = 1_000_000_000
@@ -98,13 +109,19 @@ struct Limits {
         record = UserDefaults.standard.data(forKey:scope).flatMap { try? JSONDecoder().decode(Record.self,from:$0) } ?? Record()
     }
     func report(_ error: Error) { message((error as? Issue)?.description ?? "Please try again.") }
-    func clearActivity() {
+    func clearActivity(deletingAccount: Bool = false) {
         var cleaned = record
         cleaned.searches.removeAll()
         cleaned.progress.removeAll()
         cleaned.recents.removeAll()
         cleaned.lastOpened = nil
         cleaned.reviewBatch = nil
+        if deletingAccount {
+            cleaned.pendingSaves.removeAll()
+            cleaned.pendingAd = false
+            cleaned.rewards.removeAll()
+            UserDefaults.standard.removeObject(forKey:key+".shareUrls.v1")
+        }
         record = cleaned
     }
     func stop() {
@@ -162,10 +179,8 @@ struct Limits {
             let safe = "=+-@\t\r".contains(text.first ?? " ") ? "'" + text : text
             return "\"" + safe.replacingOccurrences(of:"\"",with:"\"\"") + "\""
         }
-        let reviews = batch
-            ? (record.reviewBatch ?? []).compactMap { record.proof[$0] }
-            : record.proof.values.sorted { $0.title < $1.title }
-        let rows = reviews.filter { decision == nil || $0.decision == decision }
+        let rows = record.reviewsForExport(batch:batch)
+            .filter { decision == nil || $0.decision == decision }
             .map { [$0.title,$0.decision,$0.comment].map(csv).joined(separator:",") }
         guard !rows.isEmpty else { throw Issue("No matching reviews to export.") }
         let directory = URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)

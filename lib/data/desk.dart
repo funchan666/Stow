@@ -8,6 +8,7 @@ import 'models.dart';
 import 'multipart.dart';
 
 part 'publishing.dart';
+part 'reviews.dart';
 part 'safety.dart';
 part 'transfers.dart';
 
@@ -52,6 +53,9 @@ class Desk extends ChangeNotifier {
   late final transfers = TransferQueue(this);
   late final sharing = LinkShelf(this);
   late final safety = ShareSafety(this);
+  late final Future<bool> canRateApp = api
+      .call('canRateApp')
+      .then((value) => value == true);
   List<String> stars = [];
   List<Entry> devices = [], collections = [];
   Map<int, Entry> inventory = {};
@@ -195,7 +199,9 @@ class Desk extends ChangeNotifier {
       !file.folder &&
       !isLocked(file) &&
       (file.local != null ||
-          (verified && storage.available != null && inventory.containsKey(file.node)));
+          (verified &&
+              storage.available != null &&
+              inventory.containsKey(file.node)));
 
   List<String> get batchIds => strings('reviewBatch');
 
@@ -207,7 +213,11 @@ class Desk extends ChangeNotifier {
   ReviewBatch get reviewBatch {
     final ids = batchIds;
     final entries = {for (final file in all) file.id: file};
-    final files = ids.map((id) => entries[id]).whereType<Entry>().where(canReview).toList();
+    final files = ids
+        .map((id) => entries[id])
+        .whereType<Entry>()
+        .where(canReview)
+        .toList();
     return ReviewBatch(ids, files, proofs);
   }
 
@@ -307,8 +317,8 @@ class Desk extends ChangeNotifier {
     return File(profile['root'] + '/' + relative);
   }
 
-  Future<bool> pick({int? target}) async {
-    if (picking) return false;
+  Future<List<Entry>> pick({int? target}) async {
+    if (picking) return const [];
     picking = true;
     changed();
     try {
@@ -318,7 +328,7 @@ class Desk extends ChangeNotifier {
       } finally {
         await reloadLocal();
       }
-      if (names.isEmpty) return false;
+      if (names.isEmpty) return const [];
       final index = {for (final e in devices) e.name: e};
       final items = names.map((n) => index[n]).whereType<Entry>().toList();
       if (items.length != names.length)
@@ -329,7 +339,7 @@ class Desk extends ChangeNotifier {
       } else {
         message('Saved on this device');
       }
-      return true;
+      return items;
     } finally {
       picking = false;
       changed();
