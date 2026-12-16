@@ -1,0 +1,22 @@
+name: stow
+description: Store, deliver and review files on iPhone and iPad.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+  flutter: '>=3.44.0'
+
+dependencies:
+  crypto: ^3.0.7
+  xml: ^6.6.1
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    - assets/prints/

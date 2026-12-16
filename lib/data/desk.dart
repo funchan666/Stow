@@ -1,0 +1,493 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'gateway.dart';
+import 'models.dart';
+import 'multipart.dart';
+
+part 'publishing.dart';
+part 'transfers.dart';
+
+enum Guide { welcome, reminder }
+
+class Desk extends ChangeNotifier {
+  Desk(this.profile, this.message)
+    : api = Gateway(profile['session'], profile['user'], profile['package']);
+  final Gateway api;
+  Json profile, record = {};
+  final void Function(String) message;
+  late final transfers = TransferQueue(this);
+  late final sharing = LinkShelf(this);
+  List<String> stars = [];
+  List<Entry> devices = [], collections = [];
+  Map<int, Entry> inventory = {};
+  Storage storage = Storage({}, null);
+  bool get online => profile['online'] == true;
+  bool? get member => profile['member'] as bool?;
+  Guide? get guide {
+    final day = text(profile['today']);
+    if (!online ||
+        member != false ||
+        day == null ||
+        record['remindDay'] == day) {
+      return null;
+    }
+    final welcomeDue =
+        record['welcome'] != true &&
+        (profile['newUser'] == true ||
+            (profile['newUser'] == null && text(record['remindDay']) == null));
+    return welcomeDue ? Guide.welcome : Guide.reminder;
+  }
+
+  VoidCallback? onGuideReady;
+  int? get capacity => count(profile['capacity']);
+  bool verified = false, opening = true, picking = false;
+  Completer<void>? _writeDone;
+  String? problem, localIssue, collectionIssue;
+  int revision = 0, _generation = 0;
+  Future<void>? _loading;
+  Timer? _timer;
+  bool workspaceReady = false;
+  int tab = 0;
+  bool get active => api.active;
+  void changed() {
+    if (active) notifyListeners();
+  }
+
+  void report(Object e) {
+    if (active && e != Issue.cancelled) message(explain(e));
+  }
+
+  Future<void> run(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  void selectTab(int value) {
+    tab = value;
+    changed();
+  }
+
+  @override
+  void dispose() {
+    api.active = false;
+    _timer?.cancel();
+    transfers.stop();
+    super.dispose();
+  }
+
+  Future<void> start({required VoidCallback onWorkspace}) async {
+    opening = true;
+    try {
+      final data = mapOf(await api.call('workspace'));
+      record = mapOf(data['record']);
+      stars = List<String>.from(data['stars']);
+      sharing.urls = Map<String, String>.from(data['links']);
+      transfers.restore(data['manifest']);
+      workspaceReady = true;
+      onWorkspace();
+      await reloadLocal();
+      api.check();
+      if (online) {
+        _timer?.cancel();
+        _timer = Timer.periodic(
+          const Duration(seconds: 30),
+          (_) => run(() => account('state')),
+        );
+        await account('start');
+        await Future.wait([refreshHome(), account('consent')]);
+      }
+    } catch (e) {
+      problem = workspaceReady
+          ? explain(e)
+          : 'Could not read your saved workspace. Your files have not been changed.';
+    } finally {
+      opening = false;
+      changed();
+      if (active && workspaceReady && online) onGuideReady?.call();
+    }
+  }
+
+  void update(Json value) {
+    if (!active || value['session'] != api.session) return;
+    final previous = capacity;
+    final priorGuide = guide;
+    final blocked = profile['plusBusy'] == true || profile['adBusy'] == true;
+    profile = value;
+    if (capacity != previous) _storage();
+    changed();
+    if (guide != null && (guide != priorGuide || blocked)) onGuideReady?.call();
+  }
+
+  Future<void> account(String method, [Json args = const {}]) async {
+    update(mapOf(await api.call(method, args)));
+  }
+
+  Future<void> persist(Json data) async {
+    if (!workspaceReady) throw const Issue('Your workspace is still opening.');
+    await api.call('save', data);
+  }
+
+  Future<void> patch(Json data) async {
+    await persist({'record': data});
+    record.addAll(data);
+    changed();
+  }
+
+  List<String> strings(String key) => List<String>.from(record[key] ?? []);
+  Json get proofs => fields(record['proof']);
+  Json proof(String id) => fields(record['proof']?[id]);
+  bool isStar(Entry file) => stars.contains(file.starKey);
+  Future<void> toggleStar(Entry file) async {
+    final before = stars;
+    final updated = List<String>.of(stars);
+    if (!updated.remove(file.starKey)) updated.insert(0, file.starKey);
+    stars = updated;
+    changed();
+    try {
+      await persist({'stars': updated});
+    } catch (e) {
+      if (identical(stars, updated)) stars = before;
+      changed();
+      rethrow;
+    }
+  }
+
+  List<Entry> get all => [
+    ...devices,
+    ...transfers.offline,
+    ...inventory.values,
+  ];
+  List<Entry> get starred {
+    final matches = {for (final entry in all) entry.starKey: entry};
+    return stars.map((id) => matches[id]).whereType<Entry>().toList();
+  }
+
+  List<Entry> get recent {
+    final pool = all.where((e) => !e.folder).toList()
+      ..sort(
+        (a, b) => (b.date?.millisecondsSinceEpoch ?? 0).compareTo(
+          a.date?.millisecondsSinceEpoch ?? 0,
+        ),
+      );
+    final byID = {for (final e in pool) e.id: e};
+    return {
+      ...strings('recents'),
+      ...byID.keys,
+    }.map((id) => byID[id]).whereType<Entry>().take(20).toList();
+  }
+
+  Future<void> mark(Iterable<Entry> entries, {bool opened = false}) => patch({
+    if (opened) 'lastOpened': entries.single.starKey,
+    'recents': {
+      ...entries.map((e) => e.id),
+      ...strings('recents'),
+    }.take(50).toList(),
+  });
+  Future<void> reloadLocal() async {
+    try {
+      devices = rows(await api.call('local')).map(Entry.stored).toList()
+        ..sort(
+          (a, b) => (b.date?.millisecondsSinceEpoch ?? 0).compareTo(
+            a.date?.millisecondsSinceEpoch ?? 0,
+          ),
+        );
+      transfers._localCopies = null;
+      localIssue = null;
+    } catch (e) {
+      localIssue = 'Could not read local files.';
+    }
+    changed();
+  }
+
+  File localFile(Entry e) {
+    final relative = e.local;
+    if (relative == null ||
+        !RegExp(
+          r'^(Local/[^/]+|Offline/[A-Fa-f0-9-]{36}/[^/]+)$',
+        ).hasMatch(relative) ||
+        relative.split('/').any((part) => part == '.' || part == '..'))
+      throw Issue.invalid;
+    return File(profile['root'] + '/' + relative);
+  }
+
+  Future<bool> pick({int? target}) async {
+    if (picking) return false;
+    picking = true;
+    changed();
+    try {
+      List<String> names;
+      try {
+        names = List<String>.from(await api.call('pick'));
+      } finally {
+        await reloadLocal();
+      }
+      if (names.isEmpty) return false;
+      final index = {for (final e in devices) e.name: e};
+      final items = names.map((n) => index[n]).whereType<Entry>().toList();
+      if (items.length != names.length)
+        throw const Issue('Check your local files. No uploads started.');
+      await mark(items);
+      if (target != null) {
+        await transfers.upload(items, target);
+      } else {
+        message('Saved on this device');
+      }
+      return true;
+    } finally {
+      picking = false;
+      changed();
+    }
+  }
+
+  void _storage() {
+    storage = Storage(inventory, verified ? capacity : null);
+  }
+
+  void invalidate() {
+    verified = false;
+    _generation++;
+    _loading = null;
+    revision++;
+    _storage();
+    changed();
+  }
+
+  Future<void> reload() {
+    final generation = _generation;
+    return _loading ??= _fetch(generation).whenComplete(() {
+      if (generation == _generation) _loading = null;
+    });
+  }
+
+  Future<void> _fetch(int generation) async {
+    if (!online) throw Issue.refresh;
+    final items = await api.tree();
+    if (generation != _generation) throw Issue.cancelled;
+    for (final item in items) {
+      final previous = inventory[item.node];
+      if (previous == null ||
+          item.folder ||
+          previous.folder ||
+          previous.source != item.source ||
+          previous.lookup != item.lookup)
+        continue;
+      item.size ??= previous.size;
+    }
+    final missing = items.where(
+      (e) => !e.folder && ((e.video && e.cover == null) || e.size == null),
+    );
+    final extra = await api.metadata(
+      missing.map((e) => e.lookup).whereType<String>(),
+      optional: true,
+    );
+    for (final e in missing) {
+      final match = extra[e.lookup];
+      if (match == null || match.folder) continue;
+      if (e.video) e.cover ??= match.cover;
+      if (e.source != null && e.source == e.lookup) e.size ??= match.size;
+    }
+    if (generation != _generation) throw Issue.cancelled;
+    for (final item in items.where((e) => e.video && e.cover == null)) {
+      final old = inventory[item.node];
+      if (old?.lookup == item.lookup && old?.source == item.source)
+        item.cover = old?.cover;
+    }
+    inventory = {for (final e in items) e.node!: e};
+    verified = true;
+    problem = null;
+    _storage();
+    changed();
+  }
+
+  Future<void> refreshHome() async {
+    await reloadLocal();
+    if (!online) return;
+    try {
+      await reload();
+    } catch (e) {
+      if (e != Issue.cancelled) problem = 'Could not refresh My drive.';
+    }
+    final raw = profile['collections'];
+    final sources = (raw is List ? raw : ((text(raw) ?? '').split(',')))
+        .map((v) => code(v is Map ? v['shortLink'] ?? v['externalLinks'] : v))
+        .whereType<String>()
+        .toSet();
+    try {
+      final result = await api.metadata(sources);
+      collections = sources.map((id) => result[id]).whereType<Entry>().toList();
+      collectionIssue = null;
+    } catch (_) {
+      collectionIssue = 'Could not load shared collections.';
+    }
+    changed();
+  }
+
+  Future<void> refresh() async {
+    if (online) await account('refresh');
+    await refreshHome();
+  }
+
+  Entry resolve(Entry e) => inventory[e.node] ?? e;
+  String? videoCover(Entry item) {
+    if (!online || item.device) return null;
+    final id = item.offline && item.id.startsWith('offline:cloud:')
+        ? count(item.id.substring('offline:cloud:'.length))
+        : item.node;
+    final current = inventory[id] ?? item;
+    if (!current.video || isLocked(current)) return null;
+    return current.cover ?? item.cover;
+  }
+
+  bool isLocked(Entry e) => e.node != null && storage.locked.contains(e.node);
+  void checkTarget(int parent, {int? moving}) {
+    if (parent == 0) return;
+    final item = inventory[parent];
+    if (!verified ||
+        item == null ||
+        !item.personal ||
+        isLocked(item) ||
+        under(parent, moving)) {
+      throw const Issue('Choose an available folder in My drive.');
+    }
+  }
+
+  bool under(int node, int? ancestor) {
+    if (ancestor == null) return false;
+    final seen = <int>{};
+    while (node != 0) {
+      if (node == ancestor || !seen.add(node)) return true;
+      node = inventory[node]?.parent ?? 0;
+    }
+    return false;
+  }
+
+  String path(int id) {
+    final parts = <String>[], seen = <int>{};
+    while (id > 0 && seen.add(id)) {
+      final item = inventory[id];
+      if (item == null) break;
+      parts.add(item.name);
+      id = item.parent ?? 0;
+    }
+    return ['My drive', ...parts.reversed].join(' / ');
+  }
+
+  Entry granted(Entry e) {
+    if (e.local != null) return e;
+    if (!verified || storage.available == null) throw Issue.refresh;
+    final source = e.virtual ?? e.source;
+    final matches = inventory.values.where(
+      (f) =>
+          !f.folder &&
+          !e.folder &&
+          (e.node != null
+              ? f.node == e.node
+              : source != null && (source == f.source || source == f.virtual)),
+    );
+    if (matches.isEmpty) throw Issue.unsaved;
+    return matches.where((f) => !isLocked(f)).firstOrNull ??
+        (throw Issue.locked);
+  }
+
+  Future<Entry> media(Entry entry) async {
+    final item = granted(entry);
+    final key = item.source;
+    if (key != null &&
+        (item.file == null || (item.video && item.stream == null))) {
+      Entry? extra;
+      try {
+        extra = await api.detail(key);
+      } catch (_) {
+        api.check();
+      }
+      if (extra == null) {
+        try {
+          extra = (await api.metadata([key]))[key];
+        } catch (_) {
+          api.check();
+        }
+      }
+      if (extra != null && !extra.folder && extra.aliases.contains(key)) {
+        item.file ??= extra.file;
+        item.stream ??= extra.stream;
+      }
+    }
+    granted(item);
+    if (item.file == null && item.stream == null)
+      throw const Issue('This file has no preview available.');
+    return item;
+  }
+
+  Future<T> write<T>(Future<T> Function() action, {bool wait = false}) async {
+    while (_writeDone != null) {
+      if (!wait) throw const Issue('Another drive update is in progress.');
+      await _writeDone!.future;
+    }
+    api.check();
+    final done = _writeDone = Completer<void>();
+    try {
+      return await action();
+    } finally {
+      _writeDone = null;
+      done.complete();
+    }
+  }
+
+  Future<void> change(
+    String action, {
+    Entry? item,
+    String title = '',
+    int parent = 0,
+  }) => write(() async {
+    if (action == 'delete' && item?.local != null) {
+      final e = item!;
+      if (transfers.jobs.any((j) => j.pending && j.item.id == e.id))
+        throw const Issue('Stop the transfer before deleting the file.');
+      if (!e.offline || await localFile(e).exists())
+        await api.call('remove', {'local': e.local});
+      if (e.offline) {
+        await transfers.remove(e);
+      } else {
+        await reloadLocal();
+      }
+      await patch({
+        'recents': strings('recents')..remove(e.id),
+        if (record['lastOpened'] == e.starKey) 'lastOpened': null,
+        'proof': proofs..remove(e.id),
+      });
+    } else {
+      if (action == 'delete') {
+        if (await api.request(
+              'resource',
+              method: 'DELETE',
+              query: {'id': item!.node!.toString()},
+            ) !=
+            true)
+          throw Issue.invalid;
+      } else {
+        if (action != 'rename') checkTarget(parent, moving: item?.node);
+        if (action != 'move' && title.trim().isEmpty)
+          throw const Issue('Enter a name.');
+        final result = await api.post('resource/$action', {
+          if (item != null) 'id': item.node,
+          if (action != 'rename') 'parentId': parent,
+          if (action != 'move') 'name': title.trim(),
+        });
+        if (action != 'move' || result != true) {
+          final id = requiredCount(mapOf(result)['id']);
+          if (id == 0 || item != null && id != item.node) throw Issue.invalid;
+        }
+      }
+      invalidate();
+      await reload();
+    }
+    if (action == 'delete' && item != null && isStar(item))
+      await toggleStar(item);
+  });
+}

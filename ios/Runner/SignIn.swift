@@ -1,0 +1,196 @@
+import UIKit
+import AuthenticationServices
+import GoogleSignIn
+
+@MainActor final class SignIn {
+    var desk: Session?
+    var busy = false
+    var boot = true
+    var notice: String?
+    var canRestore = false
+    var pending: String?
+    weak var window: UIWindow?
+    private var attempt = UUID()
+    var onChange: () -> Void = {}
+    var onLink: (String) -> Void = { _ in }
+    private var appleFlow: AppleFlow?
+    private var explicit = false
+
+    var presenter: UIViewController? {
+        var root = window?.rootViewController
+        while let next = root?.presentedViewController { root = next }
+        return root
+    }
+    func url(_ url: URL) {
+        if GIDSignIn.sharedInstance.handle(url) { return }
+        guard url.scheme == "stow", url.host == "open",
+              let code = shortCode(URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where: { $0.name == "link" })?.value) else { return }
+        explicit = true
+        pending = code
+        dispatchLink()
+    }
+    func dispatchLink() {
+        guard let desk, desk.online, let pending else { return }
+        self.pending = nil
+        onLink(pending)
+    }
+    func signOut() {
+        attempt = UUID()
+        desk?.stop()
+        desk = nil
+        GIDSignIn.sharedInstance.signOut()
+        Vault.clear("session")
+        pending = nil
+        explicit = false
+        canRestore = false
+        busy = false
+        boot = false
+        notice = nil
+    }
+    func offline() {
+        let previous: Credential? = canRestore ? Vault.get("session") : nil
+        desk = Session(credential:nil, owner:previous?.user, newUser:nil)
+    }
+    func leaveDevice() {
+        desk?.stop()
+        desk = nil
+    }
+    func revokeIfNeeded() async {
+        guard let current = desk, let id = current.api.identity?.apple else { return }
+        let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
+        if desk === current && (state == .revoked || state == .notFound) { signOut(); onChange() }
+    }
+    private func run(_ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
+        guard !busy else { return }
+        busy = true
+        notice = nil
+        let key = UUID()
+        attempt = key
+        defer { if key == attempt { busy = false; boot = false } }
+        do {
+            let (account, response) = try await task()
+            guard key == attempt else { return }
+            try Vault.save(account,as:"session")
+            canRestore = true
+            let fresh = registrationFlag(response)
+            let current = Session(credential:account,owner:account.user,newUser:fresh)
+            current.api.onExpired = { [weak self, weak current] in
+                guard let self, let current, self.desk === current else { return }
+                current.stop()
+                self.desk = nil
+                self.notice = "Session expired. Reconnect to continue."
+                self.onChange()
+            }
+            desk = current
+            if !explicit { pending = shortCode(response["shortLink"] ?? response["shortlink"]) }
+            dispatchLink()
+        } catch {
+            guard key == attempt else { return }
+            if (error as? Issue)?.denied == true && canRestore {
+                Vault.clear("session")
+                canRestore = false
+            }
+            if (error as NSError).code != ASAuthorizationError.canceled.rawValue && (error as NSError).code != -5 {
+                notice = (error as? Issue)?.description ?? "Sign-in could not finish. Try again."
+            }
+        }
+    }
+    private func credential(_ row: Map, provider: String, previous: Credential? = nil, apple: String? = nil) throws -> Credential {
+        guard let token = str(row["accessToken"]), let user = str(row["userId"]) ?? previous?.user,
+              previous == nil || previous?.user == user else { throw Issue.invalid }
+        let refresh = str(row["refreshToken"]) ?? previous?.refresh
+        guard provider != "apple" || refresh != nil else { throw Issue.invalid }
+        let date = dateValue(row["expiresTime"])
+        if str(row["expiresTime"]) != nil, date == nil || date! <= Date() { throw Issue.invalid }
+        return Credential(user:user,token:token,provider:provider,apple:apple,refresh:refresh,expiry:date)
+    }
+    private func exchange(_ provider: String, fields: [String:String], apple: String? = nil, expected: String? = nil) async throws -> (Credential,Map) {
+        var params = fields
+        params["packageName"] = Setup.package
+        params["source"] = "ios"
+        let gate = Gateway()
+        defer { gate.close() }
+        guard let row = try await gate.call("auth/" + provider + "-login","POST",body:params) as? Map else { throw Issue.invalid }
+        let cred = try credential(row,provider:provider,apple:apple)
+        guard expected == nil || cred.user == expected else { throw Issue("Sign in again to confirm the account.", denied:true) }
+        return (cred,row)
+    }
+    func apple() async {
+        await run { [self] in
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            let nonce = digest(UUID().uuidString + UUID().uuidString)
+            request.nonce = nonce
+            guard let window else { throw Issue("Open Stow again.") }
+            let flow = AppleFlow(window:window)
+            appleFlow = flow
+            defer { appleFlow = nil }
+            let apple = try await flow.authorize(request)
+            guard !apple.user.isEmpty, let data = apple.identityToken,
+                  let token = String(data:data,encoding:.utf8), !token.isEmpty else { throw Issue.invalid }
+            return try await exchange("apple",fields:["identityToken":token,"nonce":nonce],apple:apple.user)
+        }
+    }
+    func google() async {
+        await run { [self] in
+            guard let presenter else { throw Issue("Open Stow again.") }
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting:presenter)
+            guard let token = result.user.idToken?.tokenString else { throw Issue.invalid }
+            return try await exchange("google",fields:["idToken":token])
+        }
+    }
+    func restore() async {
+        guard desk == nil, !busy else { return }
+        guard let old: Credential = Vault.get("session") else { boot = false; return }
+        boot = true
+        canRestore = true
+        await run { [self] in
+            if old.provider == "google" {
+                let previous = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+                let user = try await previous.refreshTokensIfNeeded()
+                guard let token = user.idToken?.tokenString else { throw Issue.invalid }
+                return try await exchange("google",fields:["idToken":token],expected:old.user)
+            }
+            guard old.provider == "apple", let apple = old.apple, !apple.isEmpty, let refresh = old.refresh, !refresh.isEmpty
+            else { throw Issue("Sign in again.",denied:true) }
+            let state = try await ASAuthorizationAppleIDProvider().credentialState(forUserID:apple)
+            if state == .revoked || state == .notFound { throw Issue("Sign in again with Apple.",denied:true) }
+            guard state == .authorized else { throw Issue("Unable to verify your account.") }
+            let gate = Gateway()
+            defer { gate.close() }
+            guard let response = try await gate.call("/app-api/member/auth/refresh-token","POST",["refreshToken":refresh]) as? Map
+            else { throw Issue.invalid }
+            return (try credential(response,provider:"apple",previous:old,apple:apple),[:])
+        }
+    }
+}
+
+@MainActor private final class AppleFlow: NSObject, ASAuthorizationControllerDelegate,
+    ASAuthorizationControllerPresentationContextProviding {
+    let window: UIWindow
+    private var controller: ASAuthorizationController?
+    private var reply: CheckedContinuation<ASAuthorizationAppleIDCredential,Error>?
+
+    init(window: UIWindow) { self.window = window }
+
+    func authorize(_ request: ASAuthorizationAppleIDRequest) async throws -> ASAuthorizationAppleIDCredential {
+        try await withCheckedThrowingContinuation { result in
+            reply = result
+            let flow = ASAuthorizationController(authorizationRequests:[request])
+            controller = flow
+            flow.presentationContextProvider = self
+            flow.delegate = self
+            flow.performRequests()
+        }
+    }
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { window }
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization result: ASAuthorization) {
+        if let credential = result.credential as? ASAuthorizationAppleIDCredential {
+            reply?.resume(returning:credential)
+        } else { reply?.resume(throwing:Issue.invalid) }
+        reply = nil
+    }
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        reply?.resume(throwing:error)
+        reply = nil
+    }
+}

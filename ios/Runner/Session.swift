@@ -1,0 +1,230 @@
+import Foundation
+import StoreKit
+
+struct Record: Codable {
+    var recents: [String] = []
+    var lastOpened: String?
+    var searches: [String] = []
+    var progress: [String:Double] = [:]
+    var proof: [String:Proof] = [:]
+    var rewardDay = ""
+    var rewards: [String] = []
+    var welcome = false
+    var firstAccess: Date?
+    var remindDay = ""
+    var pendingAd = false
+    var tutorial = false
+    var videoTutorial: Bool?
+    var speed: Float = 1
+    var loop = false
+    var pendingSaves: [String:[String]] = [:]
+}
+func registrationFlag(_ fields: Map, firstAccess: Date? = nil) -> Bool? {
+    for key in ["isNewUser", "newUser", "isNew"] {
+        if let value = flag(fields[key]) { return value }
+    }
+    guard let firstAccess, let created = dateValue(fields["createTime"]) else { return nil }
+    return abs(firstAccess.timeIntervalSince(created)) < 60
+}
+struct Proof: Codable {
+    var title: String
+    var decision: String
+    var comment: String
+}
+struct Limits {
+    static let gb: Int64 = 1_000_000_000
+    var base: Int64?
+    var reward: Int64
+    var count: Int64
+    var rate: Int64
+    var file: Int64
+    var links: Int64
+
+    init(_ source: Map) {
+        let q = source["quotaConfig"] as? Map ?? [:]
+        func field(_ key: String, _ fallback: Int64?) -> Int64? {
+            guard let raw = q[key], !(raw is NSNull) else { return fallback }
+            return number(raw)
+        }
+        func toBytes(_ n: Int64?) -> Int64? {
+            guard let n, n <= Int64.max / Self.gb else { return nil }
+            return n * Self.gb
+        }
+        base = toBytes(field("favoriteBaseLimit",field("unlimitedAfterAdCount",5)))
+        count = field("dailyWatchLimit",3) ?? 0
+        reward = toBytes(field("firstAdRewardWatchCount",2)) ?? 0
+        rate = field("uploadBytesPerSecond",Int64(Setup.value("UPLOAD_BYTES_PER_SECOND"))) ?? 0
+        file = field("uploadMaxBytes",Int64(Setup.value("UPLOAD_MAX_BYTES"))) ?? 0
+        links = field("activeLinkLimit",Int64(Setup.value("ACTIVE_LINKS"))) ?? 0
+    }
+}
+
+
+// Credentials, StoreKit and consent stay on iOS. Flutter owns navigation and file state.
+@MainActor final class Session {
+    let id = UUID().uuidString
+    let clock = Date()
+    let api: Gateway
+    let key: String
+    let root: URL
+    var online: Bool { api.identity != nil && api.active }
+    var newUser: Bool?
+    var remote: Map = [:]
+    var limits = Limits([:])
+    var membership: Date?
+    var member: Bool? { membership.map { $0 > Date() } }
+    var profileVersion = 0
+    var atRoot = true
+    var covered = false
+    var changed: () -> Void = {}
+    var message: (String) -> Void = { _ in }
+    var progress: (UUID,Int64,Int64?) -> Void = { _,_,_ in }
+    var download: Task<Map,Error>?
+    var downloadID: UUID?
+    lazy var billing = Checkout(self)
+    lazy var ads = Offers(self)
+    var record: Record {
+        didSet { if let data = try? JSONEncoder().encode(record) { UserDefaults.standard.set(data,forKey:key) } }
+    }
+    init(credential: Credential?, owner: String?, newUser: Bool?) {
+        let scope = Setup.namespace + "." + digest(owner.map { "user:" + $0 } ?? "device")
+        key = scope
+        let dir = URL.applicationSupportDirectory.appending(path:scope,directoryHint:.isDirectory)
+        root = dir
+        api = Gateway(credential)
+        self.newUser = newUser
+        record = UserDefaults.standard.data(forKey:scope).flatMap { try? JSONDecoder().decode(Record.self,from:$0) } ?? Record()
+    }
+    func report(_ error: Error) { message((error as? Issue)?.description ?? "Please try again.") }
+    func stop() {
+        download?.cancel()
+        api.close()
+        billing.stop()
+    }
+    func updateProfile(requireRelease: Bool = false) async {
+        profileVersion += 1
+        let generation = profileVersion
+        do {
+            let profile = try await api.profile()
+            guard generation == profileVersion else { return }
+            let value = profile["rightExpireTime"]
+            if str(value) == nil { membership = .distantPast }
+            else { membership = dateValue(value) }
+            if newUser == nil { newUser = registrationFlag(profile, firstAccess: record.firstAccess) }
+            if member == true { record.pendingAd = false }
+        } catch {
+            if generation == profileVersion { membership = nil }
+        }
+        do {
+            let data = try await api.release()
+            guard generation == profileVersion else { return }
+            remote = data
+            limits = Limits(data)
+        } catch {
+            if generation == profileVersion && requireRelease { remote = [:] }
+        }
+        tick()
+        changed()
+    }
+    var rewardDay: String { String(Int((Date().timeIntervalSince1970 - 14400) / 86400)) }
+    func tick() {
+        if record.rewardDay != rewardDay {
+            record.rewardDay = rewardDay
+            record.rewards = []
+        }
+    }
+    var capacity: Int64? {
+        guard let plus = member else { return nil }
+        if plus { return 10_000 * Limits.gb }
+        guard let base = limits.base else { return nil }
+        let extra = record.rewardDay == rewardDay ? record.rewards.count : 0
+        return try? sumBytes([base] + Array(repeating:limits.reward,count:extra))
+    }
+    func exportProof() throws -> URL {
+        let url = root.appending(path:"Stow-review.csv")
+        func csv(_ text: String) -> String {
+            let safe = "=+-@\t\r".contains(text.first ?? " ") ? "'" + text : text
+            return "\"" + safe.replacingOccurrences(of:"\"",with:"\"\"") + "\""
+        }
+        let rows = record.proof.values.sorted { $0.title < $1.title }.map {
+            [$0.title,$0.decision,$0.comment].map(csv).joined(separator:",")
+        }
+        try ("File,Decision,Notes\r\n" + rows.joined(separator:"\r\n")).write(to:url,atomically:true,encoding:.utf8)
+        return url
+    }
+}
+
+extension Session {
+    func snapshot() -> Map {
+        tick()
+        var state: Map = [
+            "online":online, "session":id, "provider":api.identity?.provider ?? "",
+            "user":api.account, "package":Setup.package, "root":root.path,
+            "rate":limits.rate, "maxBytes":limits.file, "maxLinks":limits.links,
+            "reward":limits.reward, "rewardAvailable":ads.canReward, "privacy":ads.privacyRequired,
+            "rewardsExhausted":member == false && limits.count > 0 && record.rewards.count >= limits.count,
+            "adBusy":ads.presenting || ads.loading,
+            "pendingAd":ads.canOfferInterstitial, "welcome":record.welcome, "remindDay":record.remindDay,
+            "today":String(Int(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)),
+            "plusBusy":billing.busy, "pricingBusy":billing.loading,
+            "plans":Plan.all.map { plan -> Map in
+                var data: Map = ["id":plan.id, "name":plan.title, "held":billing.held.contains(plan.id),
+                                 "next":billing.next.contains(plan.id)]
+                if let product = billing.products[plan.id] {
+                    data["name"] = product.displayName
+                    data["price"] = product.displayPrice
+                    data["period"] = Plan.period(product)
+                }
+                return data
+            }
+        ]
+        state["pricing"] = billing.pricing
+        state["status"] = billing.status
+        state["base"] = limits.base
+        state["member"] = member
+        state["capacity"] = capacity
+        state["newUser"] = newUser
+        state["collections"] = (remote["lcList"] as? Map)?["us"]
+        state["shareUrl"] = str(remote["shareUrl"])
+        return state
+    }
+
+    func readWorkspace() throws -> Map {
+        if online && record.firstAccess == nil { record.firstAccess = clock }
+        let fm = FileManager.default
+        var dir = root.appending(path:"Offline",directoryHint:.isDirectory)
+        try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try? dir.setResourceValues(flags)
+        let index = root.appending(path:"Transfers.json")
+        let data = try JSONEncoder().encode(record)
+        var result: Map = [
+            "record":try JSONSerialization.jsonObject(with:data),
+            "stars":UserDefaults.standard.stringArray(forKey:key+".starred.v1") ?? [],
+            "links":UserDefaults.standard.dictionary(forKey:key+".shareUrls.v1") ?? [:]
+        ]
+        if fm.fileExists(atPath:index.path) {
+            result["manifest"] = try String(contentsOf:index,encoding:.utf8)
+        }
+        return result
+    }
+
+    func save(_ args: Map) throws {
+        let defaults = UserDefaults.standard
+        if let stars = args["stars"] as? [String] { defaults.set(stars,forKey:key+".starred.v1") }
+        if let links = args["links"] as? [String:String] { defaults.set(links,forKey:key+".shareUrls.v1") }
+        if let json = args["manifest"] as? String {
+            try Data(json.utf8).write(to:root.appending(path:"Transfers.json"),
+                                      options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+        }
+        if let patch = args["record"] as? Map {
+            // Keep reward and ad state owned by the native consent callback.
+            var fields = try JSONSerialization.jsonObject(with:JSONEncoder().encode(record)) as? Map ?? [:]
+            for name in ["recents","lastOpened","proof","progress","searches","tutorial","videoTutorial","loop","speed","pendingSaves","remindDay","welcome"] {
+                if let value = patch[name] { fields[name] = value }
+            }
+            record = try JSONDecoder().decode(Record.self,from:JSONSerialization.data(withJSONObject:fields))
+        }
+    }
+}

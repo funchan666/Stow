@@ -1,6 +1,6 @@
 # Stow 六屏静态稿存档
 
-最新版本见[空状态六屏图](../Overview/Stow-Empty.png)。以下为[初版木刻稿](../Overview/Stow-Woodcut.png)的设计过程，仅用于存档。
+最新版本见[空状态六屏图](../Overview/Stow-Empty.png)。初版和中间稿已清理，以下保留木刻稿的设计过程。
 
 ## 初版
 

@@ -1,0 +1,384 @@
+import 'dart:async';
+import 'dart:ui' show FontFeature;
+import 'dart:math' as math;
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'data/models.dart';
+import 'data/gateway.dart';
+import 'data/desk.dart';
+
+part 'ui/style.dart';
+part 'ui/shell.dart';
+part 'ui/library.dart';
+part 'ui/browser.dart';
+part 'ui/incoming.dart';
+part 'ui/sharing.dart';
+part 'ui/transfers.dart';
+part 'ui/account.dart';
+part 'ui/plus.dart';
+part 'ui/preview.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const StowApp());
+}
+
+class StowApp extends StatefulWidget {
+  const StowApp({super.key});
+  @override
+  State<StowApp> createState() => _AppState();
+}
+
+class _Scope extends InheritedNotifier<Desk> {
+  const _Scope(Desk? desk, {required super.child}) : super(notifier: desk);
+}
+
+Desk watch(BuildContext context) =>
+    context.dependOnInheritedWidgetOfExactType<_Scope>()!.notifier!;
+_AppState app(BuildContext context) =>
+    context.findAncestorStateOfType<_AppState>()!;
+final mediaEvents = StreamController<Json>.broadcast();
+final layoutInfo = ValueNotifier<Json>({});
+
+class _AppState extends State<StowApp> with WidgetsBindingObserver {
+  Json info = {};
+  Desk? desk;
+  var navigation = GlobalKey<NavigatorState>();
+  late _Routes routes;
+  bool boot = true, busy = false;
+  Desk? prompting;
+  String? notice, pending, toast;
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    routes = _Routes(this);
+    WidgetsBinding.instance.addObserver(this);
+    channel.setMethodCallHandler(event);
+    login('restore');
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    channel.setMethodCallHandler(null);
+    timer?.cancel();
+    desk?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final d = desk;
+    if (state != AppLifecycleState.resumed ||
+        d == null ||
+        !d.online ||
+        d.opening)
+      return;
+    d.run(() async {
+      await d.account('state');
+      if (d.active && d.guide != null) schedulePrompt();
+    });
+  }
+
+  Future<void> event(MethodCall call) async {
+    if (!mounted) return;
+    switch (call.method) {
+      case 'layout':
+        layoutInfo.value = mapOf(call.arguments);
+      case 'link':
+        pending = code(call.arguments);
+        dispatch();
+      case 'message':
+        message(call.arguments);
+      case 'account':
+        adopt(mapOf(call.arguments));
+      case 'profile':
+        desk?.update(mapOf(call.arguments));
+      case 'media':
+        mediaEvents.add(mapOf(call.arguments));
+      case 'progress':
+        final row = mapOf(call.arguments);
+        if (row['session'] == desk?.api.session)
+          desk?.transfers.progress(
+            row['job'],
+            row['done'],
+            count(row['total']),
+            phase: 'Downloading',
+          );
+    }
+  }
+
+  void message(String value) {
+    if (!mounted) return;
+    timer?.cancel();
+    setState(() => toast = value);
+    timer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => toast = null);
+    });
+  }
+
+  Future<void> login(String provider) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    try {
+      final value = await channel.invokeMethod<dynamic>(
+        provider == 'restore' ? 'restore' : 'signIn',
+        {'provider': provider},
+      );
+      if (mounted) adopt(mapOf(value));
+    } catch (e) {
+      notice = explain(e);
+    } finally {
+      if (mounted)
+        setState(() {
+          boot = false;
+          busy = false;
+        });
+    }
+  }
+
+  Future<void> leave() async {
+    final old = desk;
+    if (old == null) return;
+    await old.run(() async {
+      final value = await old.api.call('leave');
+      if (identical(old, desk)) adopt(mapOf(value));
+    });
+  }
+
+  void adopt(Json value) {
+    info = value;
+    notice = text(value['notice']);
+    if (value['layout'] != null) layoutInfo.value = fields(value['layout']);
+    final previous = desk;
+    if (previous != null) {
+      if (previous.online) pending = null;
+      previous.dispose();
+      toast = null;
+    }
+    final profile = value['profile'];
+    final current = profile == null ? null : Desk(mapOf(profile), message);
+    setState(() {
+      boot = false;
+      desk = current;
+      if (previous != current) {
+        navigation = GlobalKey<NavigatorState>();
+        routes = _Routes(this);
+      }
+    });
+    if (current != null) {
+      current.onGuideReady = schedulePrompt;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!current.active) return;
+        await current.start(onWorkspace: dispatch);
+        if (current.active) dispatch();
+      });
+    }
+  }
+
+  void dispatch() {
+    final d = desk;
+    if (d == null ||
+        !d.online ||
+        !d.workspaceReady ||
+        pending == null ||
+        navigation.currentState == null)
+      return;
+    final link = pending!;
+    pending = null;
+    if (routes.top == 'incoming/$link') return;
+    navigation.currentState!.pushAndRemoveUntil(
+      route(Incoming(link), 'incoming/$link'),
+      (r) => r.isFirst,
+    );
+  }
+
+  void schedulePrompt() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) prompt();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> prompt() async {
+    final d = desk;
+    final nav = navigation.currentState;
+    if (d == null ||
+        nav == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        d.opening ||
+        !d.workspaceReady ||
+        d.member != false ||
+        !d.online ||
+        nav.canPop() ||
+        prompting == d ||
+        d.profile['plusBusy'] == true ||
+        d.profile['adBusy'] == true ||
+        pending != null)
+      return;
+    prompting = d;
+    try {
+      final guide = d.guide;
+      if (d.tab == 0 && guide != null) {
+        final page = route<bool>(OfferPage(guide), 'offer', full: true);
+        final answer = nav.push<bool>(page);
+        if (guide == Guide.reminder) {
+          await WidgetsBinding.instance.endOfFrame;
+          if (d.active && page.isCurrent) {
+            await d.run(() => d.patch({'remindDay': d.profile['today']}));
+          }
+        }
+        final plus = await answer;
+        if (!d.active || plus == null) return;
+        if (guide == Guide.welcome) {
+          await d.patch({'welcome': true, 'remindDay': d.profile['today']});
+        }
+        if (d.active && plus && !nav.canPop() && d.member == false)
+          await nav.push(route(const PlusPage(), 'plus'));
+      }
+      if (d.active && d.profile['pendingAd'] == true && !nav.canPop()) {
+        final choice =
+            await menu(nav.overlay!.context, 'Choose how to continue', [
+              const Choice(
+                'plus',
+                'View Plus plans',
+                'Plus',
+                detail: '10 TB, faster transfers and no ads.',
+              ),
+              const Choice('ad', 'Continue with an ad', 'Back'),
+            ]);
+        if (!d.active || choice == null) return;
+        if (choice == 'plus') await nav.push(route(const PlusPage(), 'plus'));
+        if (d.active && !nav.canPop() && d.member == false)
+          await d.account('ad');
+      }
+    } catch (e) {
+      d.report(e);
+    } finally {
+      if (prompting == d) prompting = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = desk;
+    return MaterialApp(
+      navigatorKey: navigation,
+      navigatorObservers: [routes],
+      title: 'Stow',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: page,
+        fontFamily: roundedFamily,
+        fontFamilyFallback: typeFallbacks,
+        colorScheme: const ColorScheme.light(
+          primary: accent,
+          onPrimary: paper,
+          secondary: accent,
+          primaryContainer: actionFill,
+          onPrimaryContainer: actionInk,
+          secondaryContainer: selectionTint,
+          onSecondaryContainer: accent,
+          surface: paper,
+          onSurface: ink,
+          onSurfaceVariant: muted,
+          error: risk,
+        ),
+        textSelectionTheme: const TextSelectionThemeData(
+          cursorColor: accent,
+          selectionColor: actionFill,
+          selectionHandleColor: accent,
+        ),
+        splashFactory: NoSplash.splashFactory,
+      ),
+      builder: (context, child) => _Scope(
+        d,
+        child: DefaultTextStyle(
+          style: body,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              child!,
+              if (toast != null)
+                Positioned(
+                  top: MediaQuery.paddingOf(context).top + 10,
+                  left: 18,
+                  right: 18,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 440),
+                          decoration: surface(actionFill, 18),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
+                          ),
+                          child: Text(
+                            toast!,
+                            style: strong.copyWith(color: actionInk),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      home: boot
+          ? const Opening()
+          : d == null
+          ? Welcome(busy: busy, notice: notice, retry: info['retry'] == true)
+          : const Library(),
+    );
+  }
+}
+
+class _Routes extends NavigatorObserver {
+  _Routes(this.owner);
+  final _AppState owner;
+  String? top;
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    top = topRoute.settings.name;
+    final d = owner.desk;
+    if (d == null || !d.online || !d.active) return;
+    final root = topRoute.isFirst;
+    unawaited(
+      d.run(() async {
+        await d.api.call('visibility', {
+          'root': root,
+          'covered': top == 'preview' || top == 'offer',
+        });
+      }),
+    );
+    if (root) owner.schedulePrompt();
+  }
+}
+
+CupertinoPageRoute<T> route<T>(
+  Widget child,
+  String name, {
+  bool full = false,
+}) => CupertinoPageRoute<T>(
+  builder: (_) => child,
+  settings: RouteSettings(name: name),
+  fullscreenDialog: full,
+);
+Future<T?> go<T>(BuildContext context, Widget child, [String name = 'page']) =>
+    Navigator.of(context).push<T>(route<T>(child, name));
+void browse(BuildContext context) {
+  final d = watch(context);
+  d.selectTab(1);
+  Navigator.of(context).popUntil((r) => r.isFirst);
+}

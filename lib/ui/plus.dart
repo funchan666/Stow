@@ -1,0 +1,546 @@
+part of '../main.dart';
+
+class _PlusEntry extends StatelessWidget {
+  const _PlusEntry({required this.member});
+  final bool? member;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = member == true ? 'Manage plan' : 'View plans';
+    return Press(
+      () => go(context, const PlusPage(), 'plus'),
+      LayoutBuilder(
+        builder: (c, box) {
+          final scale = MediaQuery.textScalerOf(c).scale(16) / 16;
+          final stack = large(c) || box.maxWidth < 278 * scale;
+          final title = Text(
+            'Stow Plus',
+            style: heading.copyWith(
+              fontSize: box.maxWidth < 320 ? 24 : 27,
+              fontWeight: FontWeight.w700,
+              color: actionInk,
+            ),
+          );
+          final details = stackOf(
+            [
+              title,
+              Text(
+                '10 TB of storage',
+                style: body.copyWith(fontSize: 15, color: actionInk),
+              ),
+              little,
+              Container(
+                decoration: surface(paper, 22),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 9,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        style: strong.copyWith(fontSize: 14, color: actionInk),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    arrow(),
+                  ],
+                ),
+              ),
+            ],
+            gap: 3,
+            align: CrossAxisAlignment.start,
+          );
+
+          // The left half of the landscape is clear for live, scalable text.
+          // At accessibility sizes give the text the full width instead.
+          return Container(
+            width: box.maxWidth,
+            clipBehavior: Clip.antiAlias,
+            decoration: surface(selectionTint),
+            child: stack
+                ? stackOf([
+                    art('PlusSky', width: box.maxWidth),
+                    inset(details, 18, 16),
+                  ], gap: 0)
+                : Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [
+                      Positioned.fill(child: art('PlusSky', fit: BoxFit.cover)),
+                      Container(
+                        width: box.maxWidth * .54,
+                        constraints: BoxConstraints(
+                          minHeight: math.min(196.0, box.maxWidth * 809 / 1942),
+                        ),
+                        alignment: AlignmentDirectional.centerStart,
+                        padding: EdgeInsetsDirectional.only(
+                          start: box.maxWidth < 320 ? 15 : 20,
+                          top: 12,
+                          bottom: 12,
+                        ),
+                        child: details,
+                      ),
+                    ],
+                  ),
+          );
+        },
+      ),
+      label: 'Stow Plus, 10 TB of cloud storage. $label',
+    );
+  }
+}
+
+const _perks = [
+  (
+    'PlusTransfer',
+    'Faster transfers',
+    'Upload and download without the free plan’s speed limit.',
+  ),
+  ('PlusQuiet', 'No ads', 'Browse and save without interruptions.'),
+  (
+    'PlusPhotos',
+    'Save to Photos',
+    'Export eligible offline videos to your photo library.',
+  ),
+];
+
+Widget _benefits({bool full = false, bool includeSpace = false}) => stackOf([
+  for (final (icon, label, detail) in [
+    if (includeSpace) ('PineFolder', '10 TB of cloud storage', ''),
+    ..._perks,
+  ])
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        art(icon, width: 38, height: 34),
+        const SizedBox(width: 14),
+        Expanded(
+          child: stackOf([
+            Text(label, style: strong),
+            if (full && detail.isNotEmpty) Text(detail, style: small),
+          ], gap: 3),
+        ),
+      ],
+    ),
+], gap: full ? 18 : 12);
+
+Widget _perkStrip() => LayoutBuilder(
+  builder: (c, box) {
+    if (large(c) || box.maxWidth < 282) return _benefits();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (icon, label, detail) in _perks)
+          Expanded(
+            child: Semantics(
+              label: '$label. $detail',
+              excludeSemantics: true,
+              child: stackOf(
+                [
+                  art(icon, width: 48, height: 40),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: strong.copyWith(fontSize: 13.5),
+                  ),
+                ],
+                gap: 8,
+                align: CrossAxisAlignment.center,
+              ),
+            ),
+          ),
+      ],
+    );
+  },
+);
+
+class OfferPage extends StatelessWidget {
+  const OfferPage(this.guide, {super.key});
+  final Guide guide;
+
+  Widget introduction(Desk d, bool compact) {
+    final base = count(d.profile['base']);
+    return stackOf([
+      if (!compact) art('PlusCloud', height: 110),
+      Text(
+        'Room for your files.',
+        textAlign: TextAlign.center,
+        style: heading.copyWith(fontSize: 26),
+      ),
+      Container(
+        padding: const EdgeInsets.all(20),
+        decoration: surface(paper),
+        child: stackOf([
+          Text('Stow Plus', style: heading.copyWith(color: accent)),
+          _benefits(includeSpace: true),
+        ], gap: 18),
+      ),
+      Container(
+        decoration: surface(well, 20),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Text('Free', style: strong),
+            Text(
+              base == null
+                  ? 'Standard storage'
+                  : '${bytes(base)} of cloud storage',
+              style: body.copyWith(color: muted),
+            ),
+          ],
+        ),
+      ),
+    ], gap: 18);
+  }
+
+  Widget reminder(bool compact) => stackOf([
+    _plusHero(compact: compact),
+    Text('Included with Plus', style: heading),
+    _benefits(full: true),
+  ], gap: 26);
+
+  @override
+  Widget build(BuildContext c) {
+    final d = watch(c), welcome = guide == Guide.welcome;
+    if (d.member == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (c.mounted &&
+            ModalRoute.isCurrentOf(c) == true &&
+            d.member == true) {
+          Navigator.pop(c);
+        }
+      });
+    }
+    return Screen(
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxHeight < 410 || large(context);
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(22, 6, 22, 24),
+            children: [
+              Band(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: link(
+                    welcome ? 'Skip' : 'Later',
+                    () => Navigator.pop(c, false),
+                  ),
+                ),
+              ),
+              if (welcome) introduction(d, compact) else reminder(compact),
+            ],
+          );
+        },
+      ),
+      max: 540,
+      header: false,
+      footer: inset(
+        stackOf([
+          primary(
+            welcome ? 'Explore Plus' : 'See Plus plans',
+            () => Navigator.pop(c, true),
+          ),
+          link(
+            welcome ? 'Continue free' : 'Maybe later',
+            () => Navigator.pop(c, false),
+          ),
+        ], gap: 6),
+        10,
+      ),
+    );
+  }
+}
+
+Widget _plusHero({bool compact = false}) => Semantics(
+  header: true,
+  child: stackOf([
+    if (!compact) art('PlusCloud', height: 114),
+    Text(
+      '10 TB of cloud storage',
+      textAlign: TextAlign.center,
+      style: heading.copyWith(
+        color: actionInk,
+        fontWeight: FontWeight.w700,
+        fontSize: compact ? 22 : 25,
+      ),
+    ),
+  ], gap: 10),
+);
+
+class PlusPage extends StatefulWidget {
+  const PlusPage({super.key});
+  @override
+  State<PlusPage> createState() => _PlusPageState();
+}
+
+// Record equality invalidates a selection if StoreKit refreshes the price,
+// period or ownership while this page is visible.
+typedef _Plan = ({
+  String id,
+  String name,
+  String price,
+  String period,
+  String? state,
+});
+
+_Plan? _pricedPlan(Json item) {
+  final id = text(item['id']);
+  final price = text(item['price']);
+  final period = text(item['period']);
+  if (id == null ||
+      price == null ||
+      period == null ||
+      period == 'Unavailable') {
+    return null;
+  }
+  return (
+    id: id,
+    name: text(item['name']) ?? 'Stow Plus',
+    price: price,
+    period: period,
+    state: item['held'] == true
+        ? 'Current'
+        : item['next'] == true
+        ? 'Scheduled'
+        : null,
+  );
+}
+
+class _PlusPageState extends State<PlusPage> {
+  late Desk d;
+  _Plan? selected;
+  String? pending;
+  bool requested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) perform('prices');
+    });
+  }
+
+  Future<void> perform(String method, {_Plan? quote}) async {
+    if (pending != null) return;
+    if (method == 'purchase') {
+      if (quote == null ||
+          quote != selected ||
+          quote.state != null ||
+          d.profile['plusBusy'] == true ||
+          d.profile['pricingBusy'] == true ||
+          !rows(d.profile['plans']).map(_pricedPlan).contains(quote)) {
+        return;
+      }
+    }
+    setState(() {
+      requested = true;
+      pending = method;
+    });
+    await d.run(() => d.account(method, {'id': quote?.id}));
+    if (mounted) setState(() => pending = null);
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    d = watch(c);
+    final p = d.profile;
+    final checking =
+        !requested || pending == 'prices' || p['pricingBusy'] == true;
+    final busy = checking || pending != null || p['plusBusy'] == true;
+    final plans = rows(p['plans']);
+    final priced = plans.map(_pricedPlan).whereType<_Plan>().toList();
+    final hasPlan =
+        d.member == true ||
+        plans.any((p) => p['held'] == true || p['next'] == true);
+    final chosen = priced.contains(selected) ? selected : null;
+    final manage = chosen == null && hasPlan;
+    final issue = checking
+        ? null
+        : text(p['pricing']) ??
+              (priced.isEmpty ? 'Could not load App Store prices.' : null);
+    final status = text(p['status']);
+    final submitLabel = switch (pending) {
+      'recover' => 'Restoring purchases…',
+      'purchase' => 'Confirming purchase…',
+      'manage' => 'Opening subscriptions…',
+      _ when manage => 'Manage subscription',
+      _ when chosen != null =>
+        'Subscribe for ${chosen.price} ${chosen.period.toLowerCase()}',
+      _ => 'Subscribe',
+    };
+
+    return Screen(
+      LayoutBuilder(
+        builder: (context, box) {
+          final compact = box.maxHeight < 450 || large(context);
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+            children: [
+              _plusHero(compact: compact),
+              const SizedBox(height: 20),
+              _perkStrip(),
+              const SizedBox(height: 26),
+              Semantics(
+                header: true,
+                child: Text(
+                  hasPlan ? 'Subscription plans' : 'Choose a plan',
+                  style: sectionTitle,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (checking)
+                Container(
+                  decoration: surface(paper, 20),
+                  child: busyText('Checking App Store prices…'),
+                )
+              else ...[
+                for (final item in priced)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _PlanOption(
+                      plan: item,
+                      selected: item == chosen,
+                      onTap: busy || item.state != null
+                          ? null
+                          : () => setState(() => selected = item),
+                    ),
+                  ),
+                if (issue != null) failed(issue, () => perform('prices')),
+              ],
+              if (!manage)
+                link(
+                  'Manage subscriptions',
+                  busy ? null : () => perform('manage'),
+                ),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 14,
+                children: [
+                  link(
+                    'Terms of Use',
+                    () => go(c, const Policy('TERMS_URL')),
+                    underline: true,
+                  ),
+                  link(
+                    'Privacy Policy',
+                    () => go(c, const Policy('PRIVACY_URL')),
+                    underline: true,
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+      leading: 'Stow Plus',
+      actions: [
+        link('Restore purchases', busy ? null : () => perform('recover')),
+      ],
+      max: 560,
+      featured: true,
+      footer: stackOf([
+        if (status != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(status, style: strong, textAlign: TextAlign.center),
+          ),
+        primary(
+          submitLabel,
+          busy || (!manage && chosen == null)
+              ? null
+              : manage
+              ? () => perform('manage')
+              : () => perform('purchase', quote: chosen),
+        ),
+        Text(
+          'Subscriptions renew automatically until canceled. Manage or cancel in your Apple Account before renewal.',
+          style: small,
+          textAlign: TextAlign.center,
+        ),
+      ], gap: 10),
+    );
+  }
+}
+
+class _PlanOption extends StatelessWidget {
+  const _PlanOption({
+    required this.plan,
+    required this.selected,
+    required this.onTap,
+  });
+  final _Plan plan;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = plan.state;
+    final title = plan.name;
+    final price = Text(
+      plan.price,
+      style: heading.copyWith(
+        fontSize: 20,
+        color: selected ? actionInk : ink,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    return Press(
+      onTap,
+      AnimatedContainer(
+        duration: ease(context, 160),
+        decoration: surface(selected ? selectionTint : paper, 20).copyWith(
+          border: Border.all(
+            width: 1.5,
+            color: selected ? indicator : Colors.transparent,
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: LayoutBuilder(
+          builder: (c, box) {
+            final below =
+                large(c) || box.maxWidth < 265 || plan.price.length > 10;
+            return Row(
+              children: [
+                if (state == null) ...[
+                  dot(selected),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: stackOf(
+                    [
+                      if (state != null) Text(state, style: accentLabel),
+                      Text(title, style: strong),
+                      Text(plan.period, style: small),
+                      if (below) price,
+                    ],
+                    gap: 3,
+                    align: CrossAxisAlignment.start,
+                  ),
+                ),
+                if (!below) ...[
+                  space,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
+                    child: price,
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+      selected: selected,
+      label: [
+        title,
+        plan.price,
+        plan.period,
+        if (state != null) state,
+      ].join(', '),
+    );
+  }
+}

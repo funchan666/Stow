@@ -1,0 +1,325 @@
+part of '../main.dart';
+
+class StoragePanel extends StatefulWidget {
+  const StoragePanel({this.compact = false, super.key});
+  final bool compact;
+  @override
+  State<StoragePanel> createState() => _StoragePanelState();
+}
+
+class _StoragePanelState extends State<StoragePanel> {
+  bool expanded = false, busy = false;
+  @override
+  Widget build(BuildContext c) {
+    final d = watch(c), p = d.profile;
+    final used = d.verified ? d.storage.used : null, total = d.capacity;
+    final empty = d.verified && d.inventory.isEmpty;
+    final summary = empty
+        ? 'No files yet'
+        : used == null
+        ? d.opening
+              ? 'Checking…'
+              : 'Usage unavailable'
+        : bytes(used) + (total == null ? ' used' : ' / ' + bytes(total));
+    return group([
+      inset(
+        Row(
+          children: [
+            Expanded(
+              child: stackOf([
+                Text('Cloud storage', style: heading.copyWith(fontSize: 18)),
+                Text(summary, style: small),
+              ], gap: 4),
+            ),
+            if (!large(c)) glyph('DriveMark', 30),
+          ],
+        ),
+        0,
+        13,
+      ),
+      if (used != null && total != null && used > 0 && total > 0)
+        inset(meter(used / total, 'Space used'), 0, 11),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          link(
+            expanded
+                ? 'Hide details'
+                : widget.compact
+                ? 'Plan details'
+                : 'Storage details',
+            () => setState(() => expanded = !expanded),
+            underline: true,
+          ),
+          link(
+            busy ? 'Checking…' : 'Refresh',
+            busy
+                ? null
+                : () async {
+                    setState(() => busy = true);
+                    await d.run(d.refresh);
+                    if (mounted) setState(() => busy = false);
+                  },
+            underline: true,
+          ),
+        ],
+      ),
+      if (expanded)
+        inset(
+          stackOf([
+            if (total != null)
+              Text('Total storage  ·  ' + bytes(total), style: strong),
+            if (p['base'] != null && p['base'] != total)
+              Text('Included storage  ·  ' + bytes(p['base']), style: small),
+            if (d.member == false)
+              Text(
+                'Uploads up to ' +
+                    bytes(p['maxBytes']) +
+                    ' per file at ' +
+                    bytes(p['rate']) +
+                    '/s. Up to ' +
+                    p['maxLinks'].toString() +
+                    ' active shares.',
+                style: small,
+              ),
+            if (total == null)
+              Text('Refresh to check your storage plan.', style: small),
+          ], gap: 7),
+          0,
+          12,
+        ),
+      if (p['rewardAvailable'] == true) ...[
+        link(
+          'Watch an ad for ' + bytes(p['reward']) + ' until 04:00 UTC',
+          () => d.run(() => d.account('reward')),
+        ),
+        if (widget.compact)
+          link('View Plus plans', () => go(c, const PlusPage(), 'plus')),
+      ],
+    ]);
+  }
+}
+
+class Account extends StatelessWidget {
+  const Account({super.key});
+  @override
+  Widget build(BuildContext c) {
+    final d = watch(c), p = d.profile;
+    final speed = (d.record['speed'] as num?)?.toDouble() ?? 1;
+    final loop = d.record['loop'] == true;
+    final state = app(c);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 24),
+          children: [
+            if (d.online) ...[
+              Band(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        glyph('AccountTab', 21),
+                        space,
+                        Flexible(
+                          child: Text(switch (p['provider']) {
+                            'apple' => 'Signed in with Apple',
+                            'google' => 'Signed in with Google',
+                            _ => 'Signed in',
+                          }, style: strong.copyWith(fontSize: 15)),
+                        ),
+                      ],
+                    ),
+                    if (d.member != null)
+                      Text(
+                        d.member == true ? 'Plus active' : 'Free plan',
+                        style: d.member == true ? accentLabel : small,
+                      ),
+                  ],
+                ),
+              ),
+              gap,
+              Band(child: _PlusEntry(member: d.member)),
+              gap,
+              const StoragePanel(),
+            ] else
+              Band(
+                child: Row(
+                  children: [
+                    art('FoxRest', width: 76, height: 52),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: stackOf([
+                        Text('Storage', style: small),
+                        Text(
+                          'This device',
+                          style: heading.copyWith(fontSize: 24),
+                        ),
+                      ], gap: 2),
+                    ),
+                  ],
+                ),
+              ),
+            gap,
+            group([reviewLine(c, d), transferLine(c, d)], indent: 38),
+            gap,
+            group([
+              line(
+                'Playback speed',
+                null,
+                () async {
+                  final picked = await menu(c, 'Playback speed', [
+                    for (final v in [.75, 1, 1.25, 1.5, 2])
+                      Choice('$v', '$v×', null, selected: speed == v),
+                  ]);
+                  if (picked != null)
+                    await d.run(() => d.patch({'speed': double.parse(picked)}));
+                },
+                end: Text(
+                  (speed == speed.toInt()
+                          ? speed.toInt().toString()
+                          : speed.toString()) +
+                      '×',
+                  style: strong.copyWith(color: accent),
+                ),
+              ),
+              line(
+                'Repeat current file',
+                null,
+                () => d.run(() => d.patch({'loop': !loop})),
+                end: Semantics(checked: loop, child: dot(loop)),
+              ),
+            ]),
+            gap,
+            group([
+              line(
+                'Terms of Use',
+                'SheetMark',
+                () => go(c, const Policy('TERMS_URL')),
+              ),
+              line(
+                'Privacy Policy',
+                'SheetMark',
+                () => go(c, const Policy('PRIVACY_URL')),
+              ),
+              if (state.info['SITE_URL'] != null)
+                line('Website', 'Links', () => go(c, const Policy('SITE_URL'))),
+              if (p['privacy'] == true)
+                line(
+                  'Privacy options',
+                  'AccountTab',
+                  () => d.run(() => d.account('privacy')),
+                ),
+            ], indent: 38),
+            const SizedBox(height: 28),
+            primary(d.online ? 'Sign out' : 'Back to sign in', () async {
+              if (!d.online ||
+                  await confirm(
+                    c,
+                    'Sign out?',
+                    'Your files and subscription stay with your account. Active transfers will stop.',
+                    'Sign out',
+                  )) {
+                if (d.active) await state.leave();
+              }
+            }, danger: d.online),
+            gap,
+            Text(
+              'Stow ' +
+                  (text(state.info['version']) ?? '') +
+                  '  ·  Test environment',
+              textAlign: TextAlign.center,
+              style: small.copyWith(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class Policy extends StatefulWidget {
+  const Policy(this.keyName, {super.key});
+  final String keyName;
+  @override
+  State<Policy> createState() => _PolicyState();
+}
+
+class _PolicyState extends State<Policy> {
+  late final StreamSubscription<Json> subscription;
+  String tag = DateTime.now().microsecondsSinceEpoch.toString();
+  bool failedLoad = false;
+  @override
+  void initState() {
+    super.initState();
+    subscription = mediaEvents.stream.listen((e) {
+      if (e['tag'] == tag && e['state'] == 'failed' && mounted)
+        setState(() => failedLoad = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    subscription.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final name = widget.keyName;
+    final title = const {
+      'PRIVACY_URL': 'Privacy Policy',
+      'TERMS_URL': 'Terms of Use',
+      'SITE_URL': 'Website',
+    }[name];
+    if (app(c).info[name] == null)
+      return Screen(
+        centered(
+          inset(
+            stackOf([
+              art('EmptyNotes', height: 88),
+              Text(
+                'Sandbox information',
+                style: heading,
+                textAlign: TextAlign.center,
+              ),
+              Text(
+                name == 'PRIVACY_URL'
+                    ? 'Imported files stay on this device until you upload them. Online features send account details, searches and selected files to the test service. Use non-sensitive files only. The full privacy policy is not configured.'
+                    : 'This build is for testing. Only upload and share files you have permission to distribute. Test data may be removed. The public terms are not configured.',
+                style: body,
+              ),
+            ]),
+            24,
+          ),
+        ),
+        leading: title,
+        max: 580,
+      );
+    return Screen(
+      failedLoad
+          ? centered(
+              failed(
+                'Could not open this page.',
+                () => setState(() {
+                  tag = DateTime.now().microsecondsSinceEpoch.toString();
+                  failedLoad = false;
+                }),
+              ),
+            )
+          : UiKitView(
+              viewType: 'stow/media',
+              key: ValueKey(tag),
+              creationParams: {'policy': name, 'tag': tag},
+              creationParamsCodec: const StandardMessageCodec(),
+            ),
+      leading: title,
+    );
+  }
+}

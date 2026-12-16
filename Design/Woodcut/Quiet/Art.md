@@ -1,6 +1,8 @@
-# Stow 空状态与配色
+# Stow 早期空状态与配色
 
-[查看六屏静态稿](../../Overview/Stow-Empty.png) · [文件类型与横幅原稿](../Art.md) · [原生组件](../../../Stow/Views/Style.swift)
+当前 Flutter 版本见 [D 云雾紫](../Lilac/Art.md)。本页保留早期图集与裁分坐标。
+
+[查看六屏静态稿](../../Overview/Stow-Empty.png) · [文件类型与横幅原稿](../Art.md) · [Flutter 组件](../../../lib/ui/style.dart)
 
 系统启动页使用睡狐狸。进入应用后，会话恢复阶段增加字标。最近与收藏各有一幅独立插画和一个主要按钮。目录沿用原有的上传或导入操作，空状态不重复放置按钮。没有结果时可清除筛选，请求出错时保留重试操作。下方设计图集和六屏图仅存放在 Design，客户端读取对应的独立图片资源。
 
@@ -13,16 +15,16 @@
 | 搜索与筛选 | EmptyFind | 修改搜索词或清除筛选 |
 | 审阅 | EmptyNotes | 浏览文件，已有记录但筛选为空时可显示全部 |
 
-以下原稿由 Garden GPT Image 2 宿主工具生成。图集按原图像素裁分为 PNG，坐标从左上角起算。页面文案、数据和可交互控件由 SwiftUI 提供。
+以下原稿由 Garden GPT Image 2 宿主工具生成。图集按原图像素裁分为 PNG，坐标从左上角起算。页面文案、数据和可交互控件由 Flutter 提供。
 
 ## [Empty](Empty.png)
 
-- [EmptyRecent](../../../Stow/Assets.xcassets/EmptyRecent.imageset/EmptyRecent.png) · 470x366+45+127
-- [EmptyStar](../../../Stow/Assets.xcassets/EmptyStar.imageset/EmptyStar.png) · 372x452+591+56
-- [EmptyFlight](../../../Stow/Assets.xcassets/EmptyFlight.imageset/EmptyFlight.png) · 411x305+1056+131
-- [EmptyDirectory](../../../Stow/Assets.xcassets/EmptyDirectory.imageset/EmptyDirectory.png) · 446x298+54+640
-- [EmptyFind](../../../Stow/Assets.xcassets/EmptyFind.imageset/EmptyFind.png) · 360x359+589+587
-- [EmptyNotes](../../../Stow/Assets.xcassets/EmptyNotes.imageset/EmptyNotes.png) · 393x369+1070+570
+- EmptyRecent · 470x366+45+127
+- EmptyStar · 372x452+591+56
+- EmptyFlight · 411x305+1056+131
+- EmptyDirectory · 446x298+54+640
+- EmptyFind · 360x359+589+587
+- EmptyNotes · 393x369+1070+570
 
 Adapt the supplied Stow fox and paper folder into a beautifully art-directed Japanese stationery illustration atlas for SIX different empty states of this iOS app. TRANSPARENT background with TRUE alpha. Precisely arranged 3 columns x 2 rows. LANDSCAPE 3:2 image. Equally sized square cells, entirely invisible grid. Each self-contained upright individual illustration has 12% clear padding on all its sides, blank transparent gutters between, cutouts never touch. They will be extracted singly. No outline stickers or boxes. Each drawing calm, restrained and absolutely minimal. Pared-down printmaking on cream paper. Elegant single-line etched pine ink fine details and bold, beautifully composed simple flat shapes with subtle linocut print texture, very legible down to small sizes. LIMITED PALETTE throughout: dusty grey sage green #A1AF9D, almost-black pine ink #364D43, creamy white paper. Only the fox gets a modest amount of muted cinnamon rusty-orange #C5754B ink. No bright colors, no reds or yellows, no gradients, no shadows or cute cartoon faces. Every quadrant speaks the same sophisticated visual language. Arrange centers EXACTLY at x=16.67%,50%,83.33%, and y=25%,75%.
 TOP LEFT — A little rust fox from the reference bending over to peer curiously into an EMPTY, light sage green open tabbed file folder, his long pointed nose over the folder rim, big white-tipped tail arches gracefully behind on the right, two little thin stalks of grass beneath. Composition wider than tall. Nothing in the folder.
@@ -35,16 +37,16 @@ No text, no logo, NO background, no border. Designed for use on a near white pag
 
 ## [Marks](Marks.png)
 
-- [FoxRest](../../../Stow/Assets.xcassets/FoxRest.imageset/FoxRest.png) · 424x436+119+127
-- [FoxFlight](../../../Stow/Assets.xcassets/FoxFlight.imageset/FoxFlight.png) · 445x517+695+72
-- [PineFolder](../../../Stow/Assets.xcassets/PineFolder.imageset/PineFolder.png) · 526x422+57+741
-- [SunFolder](../../../Stow/Assets.xcassets/SunFolder.imageset/SunFolder.png) · 526x422+667+741
+- [FoxRest](../../../assets/prints/FoxRest.png) · 424x436+119+127
+- [FoxFlight](Prints/FoxFlight.png) · 445x517+695+72
+- PineFolder · 526x422+57+741
+- [SunFolder](Prints/SunFolder.png) · 526x422+667+741
 
 Art-direct a very restrained re-inking of this EXACT existing square production sheet of four separate icons on a TRANSPARENT background. Same FOUR objects, same positions, same dimensions and spacing. Retain the quiet curled red fox top left, seated fox with little flying paper plane top right, sage hills folder lower left, sunset folder with two swallows lower right. Change ONLY the ink colors to a minimal limited two-ink Japanese letterpress stationery palette. No additional subjects. Cream is unprinted opaque warm paper. The two FOXES now use muted clay cinnamon ink #BC6E49 instead of bright red-orange, with real cream WHITE tips and chests. Use just one understated forest green ink varying in density for everything else. Desaturated evergreen, a very fine touch of woodblock print texture in the fills. The folder PAIR should look like a beautiful matching set of subtle muted stationery. LEFT file folder: greyed sage, pine trees in dark pine-ink on lighter sage hillside. RIGHT file folder: warm oyster stone off-white, pale warm grey hills meeting a darker eucalyptus grey-green foreground, two pine ink flying swallows and a cream negative space disk of sun. No yellow or gold, no orange or red on either folder! Both folder silhouettes and print inside them exactly as reference. NO shadows, outlines, reflections, blurry glows or labels. Do NOT draw any backgrounds behind these separate objects. Keep the four cutouts separate. Perfect transparency. Output a square image, two rows of two equal invisible cells, with ample margin between the subjects.
 
 ## [Meadow](Meadow.png)
 
-- [FoxMeadow](../../../Stow/Assets.xcassets/FoxMeadow.imageset/FoxMeadow.png) · 整图
+- [FoxMeadow](Prints/FoxMeadow.png) · 整图
 
 Re-ink the first original art print while keeping its composition recognizable. Output only a single 3:2 landscape illustration, EXACT same horizontal leaping Stow messenger fox carrying one folded ivory envelope in its mouth heading right, underlying gently rolling hills and two tiny swallows, Japanese printed paper storybook style. The second reference is ONLY a color palette sample for the fox, trees and hills. Change the bright orange to a beautiful muted light cinnamon fox #BB714C with creamy white chest and bushy white tail tip, dark pine paws and ears. Limited two-ink print on paper, bone white CLEAR SKY, softest quiet gray-green sage hills, a couple of deep grey-pine silhouettes, oat grass in warm white, NO orange flowers, no yellow sun, remove all saturated colors. Make the fox a little smaller so it can breathe, about 73% across the total width. The landscape shall be very spare; a few cream grass blades on the bottom right, one or two tiny white daisies. The background paper is soft unbleached light ivory, near-white, NOT yellow, most of sky empty. Subtle tactile natural linocut ink texture. Refined graphic design. No text. No borders. No user interface, no folders, no other vignettes. This is one complete full bleed print.
 

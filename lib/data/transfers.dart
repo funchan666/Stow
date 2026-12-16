@@ -1,0 +1,473 @@
+part of 'desk.dart';
+
+class UploadRestriction extends Issue {
+  const UploadRestriction(super.message);
+}
+
+String _uuid() {
+  final random = math.Random.secure();
+  final raw = List.generate(16, (_) => random.nextInt(256));
+  raw[6] = (raw[6] & 15) | 64;
+  raw[8] = (raw[8] & 63) | 128;
+  return [
+    for (var i = 0; i < 16; i++)
+      (const {4, 6, 8, 10}.contains(i) ? '-' : '') +
+          raw[i].toRadixString(16).padLeft(2, '0'),
+  ].join().toUpperCase();
+}
+
+class Transfer {
+  Transfer(this.item, this.uploading, this.target, {String? uuid})
+    : id = uuid ?? _uuid(),
+      total = item.size;
+  final String id;
+  final Entry item;
+  final bool uploading;
+  final int target;
+  String state = 'queued', phase = '';
+  int done = 0;
+  int? total;
+  String? reason;
+  Entry? output;
+  int? ecloudId;
+  bool cancelled = false;
+  Json checkpoint = {};
+  bool get pending => state == 'queued' || state == 'running';
+  factory Transfer.restore(Json row) {
+    final t = Transfer(
+      Entry.stored(mapOf(row['item'])),
+      row['uploading'] == true,
+      requiredCount(row['target']),
+      uuid: requiredText(row['id']),
+    );
+    t.state = requiredText(row['state']);
+    t.total = count(row['total']);
+    t.done = count(row['transferred']) ?? 0;
+    t.reason = text(row['reason']);
+    t.ecloudId = count(row['ecloudId']);
+    t.checkpoint = fields(row['checkpoint']);
+    if (row['output'] != null) t.output = Entry.stored(mapOf(row['output']));
+    if (t.pending) {
+      t.state = 'stopped';
+      t.reason = t.uploading
+          ? 'Interrupted. Check My drive before retrying.'
+          : 'Download interrupted.';
+    }
+    return t;
+  }
+  Json stored() => {
+    'id': id,
+    'item': item.stored(),
+    'uploading': uploading,
+    'target': target,
+    'state': state,
+    'transferred': done,
+    'total': total,
+    'reason': reason,
+    if (ecloudId != null) 'ecloudId': ecloudId,
+    'output': output?.stored(),
+    'checkpoint': checkpoint,
+  };
+}
+
+class TransferQueue {
+  TransferQueue(this.desk);
+  final Desk desk;
+  List<Transfer> jobs = [];
+  List<Entry> offline = [];
+  int get pending => jobs.where((t) => t.pending).length;
+  Transfer? current;
+  MultipartUpload? worker;
+  final Map<String, Completer<void>> _waiters = {};
+  int _lastTick = 0;
+
+  // Only reuse copies whose recorded identity still matches this account.
+  // Never infer a cloud file from the name or start a download for a tile.
+  Map<String, Entry>? _localCopies;
+
+  Map<String, Entry> _copyIndex() {
+    final devices = {
+      for (final e in desk.devices)
+        if (e.token != null) e.token: e,
+    };
+    final copies = <String, Entry>{
+      for (final e in devices.values) e.starKey: e,
+    };
+    for (final job in jobs) {
+      final id = job.ecloudId, token = job.item.token;
+      if (id == null ||
+          token == null ||
+          !job.uploading ||
+          job.state != 'complete')
+        continue;
+      final file = devices[token];
+      if (file != null &&
+          file.id == job.item.id &&
+          file.size == job.item.size) {
+        copies['cloud:$id'] = file;
+      }
+    }
+    for (final copy in offline) {
+      if (copy.offline && copy.id.startsWith('offline:cloud:')) {
+        copies[copy.id.substring('offline:'.length)] = copy;
+      }
+    }
+    return copies;
+  }
+
+  Entry? localPhoto(Entry file) => file.photo ? localCopy(file) : null;
+
+  Entry? localCopy(Entry file) {
+    if (file.device) {
+      final current = (_localCopies ??= _copyIndex())[file.starKey];
+      return current?.id == file.id && current?.size == file.size
+          ? current
+          : null;
+    }
+    if (file.offline) return file;
+    if (!desk.verified ||
+        desk.storage.available == null ||
+        file.node == null ||
+        !desk.inventory.containsKey(file.node) ||
+        desk.isLocked(file))
+      return null;
+    final copy = (_localCopies ??= _copyIndex())[file.id];
+    if (copy?.device == true && desk.localIssue != null) return null;
+    if (copy?.device == true && (file.size == null || copy?.size != file.size))
+      return null;
+    return copy;
+  }
+
+  void restore(String? manifest) {
+    if (manifest == null) return;
+    _localCopies = null;
+    final data = mapOf(jsonDecode(manifest));
+    jobs = rows(data['tasks']).map(Transfer.restore).toList();
+    offline = rows(data['offline']).map(Entry.stored).toList();
+  }
+
+  Future<void> persist() => desk.persist({
+    'manifest': jsonEncode({
+      'tasks': jobs.map((j) => j.stored()).toList(),
+      'offline': offline.map((e) => e.stored()).toList(),
+    }),
+  });
+  void progress(String job, int sent, int? total, {String? phase}) {
+    final t = current;
+    if (t == null || t.id != job || t.cancelled) return;
+    final time = DateTime.now().millisecondsSinceEpoch;
+    if (time - _lastTick < 160 && phase == t.phase && sent != total) return;
+    _lastTick = time;
+    t.done = sent;
+    t.total = total;
+    t.phase = phase ?? 'Downloading';
+    desk.changed();
+  }
+
+  void stop() {
+    current?.cancelled = true;
+    worker?.stop();
+    for (final waiter in _waiters.values) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
+  Future<void> cancel(Transfer t) async {
+    if (!t.pending) return;
+    t.cancelled = true;
+    if (current == t) {
+      worker?.stop();
+      if (!t.uploading) await desk.api.call('cancel', {'job': t.id});
+    } else {
+      t.state = 'stopped';
+      _waiters.remove(t.id)?.complete();
+    }
+    desk.changed();
+    await persist();
+  }
+
+  Future<void> clear() async {
+    jobs.removeWhere((t) => t.state == 'complete');
+    _localCopies = null;
+    desk.changed();
+    await persist();
+  }
+
+  Future<void> remove(Entry item) async {
+    jobs.removeWhere((t) => !t.pending && t.output?.id == item.id);
+    offline.removeWhere((e) => e.id == item.id);
+    _localCopies = null;
+    desk.changed();
+    await persist();
+  }
+
+  void _allow(Entry e, int parent) {
+    if (!desk.online || desk.member == null || !e.device || e.folder)
+      throw Issue.refresh;
+    desk.checkTarget(parent);
+    final size = e.size ?? (throw Issue.invalid);
+    MultipartUpload.partSize(size);
+    if (desk.member != true) {
+      final limit = requiredCount(desk.profile['maxBytes']);
+      if (limit == 0 || requiredCount(desk.profile['rate']) == 0) {
+        throw const UploadRestriction(
+          'Uploads are unavailable on the free plan right now.',
+        );
+      }
+      if (size > limit) {
+        throw UploadRestriction(
+          'Free uploads are limited to ' + bytes(limit) + ' per file.',
+        );
+      }
+    }
+    if (size > (desk.storage.available ?? (throw Issue.refresh)))
+      throw Issue.space;
+  }
+
+  Future<void> upload(List<Entry> files, int parent, {Transfer? retry}) async {
+    if (files.isEmpty) throw const Issue('Select files to upload.');
+    await desk.account('refresh');
+    await desk.reload();
+    for (final file in files) {
+      _allow(file, parent);
+      if (!desk.devices.any(
+            (e) => e.starKey == file.starKey && e.size == file.size,
+          ) ||
+          !await desk.localFile(file).exists()) {
+        throw const Issue('The local file has changed. Select it again.');
+      }
+    }
+    final queued = jobs.where((t) => t.pending && t.uploading).toList();
+    final unique = <String>{};
+    final fresh = files
+        .where(
+          (file) =>
+              unique.add(file.id) &&
+              !queued.any((t) => t.item.id == file.id && t.target == parent),
+        )
+        .toList();
+    if (fresh.isEmpty)
+      throw const Issue('These files are already in Transfers.');
+    final need = sumBytes([
+      ...queued.map((t) => t.item.size),
+      ...fresh.map((e) => e.size),
+    ]);
+    if (need > (desk.storage.available ?? (throw Issue.refresh)))
+      throw UploadRestriction(
+        'Uploads need ' + bytes(need) + ' including queued files.',
+      );
+    if (retry != null) {
+      _reset(retry);
+    } else {
+      jobs.addAll(fresh.map((e) => Transfer(e, true, parent)));
+    }
+    await _schedule();
+    desk.message('Added to transfers');
+  }
+
+  void _reset(Transfer job) {
+    job
+      ..state = 'queued'
+      ..done = 0
+      ..phase = ''
+      ..reason = null
+      ..cancelled = false;
+  }
+
+  Future<void> retry(Transfer t) async {
+    if (!desk.online || t.pending) return;
+    if (t.uploading) {
+      if (count(t.checkpoint['ecloudId']) != null) {
+        _reset(t);
+        await _schedule();
+        return;
+      }
+      final currentFile = desk.devices
+          .where((e) => e.id == t.item.id)
+          .firstOrNull;
+      if (currentFile == null ||
+          (t.item.token != null && currentFile.token != t.item.token) ||
+          currentFile.size != t.item.size)
+        throw const Issue('Select this file again.');
+      await upload([currentFile], t.target, retry: t);
+    } else {
+      if (jobs.any(
+        (job) => job.pending && !job.uploading && job.item.id == t.item.id,
+      ))
+        return;
+      _reset(t);
+      await _schedule();
+    }
+  }
+
+  Future<Transfer> enqueue(Entry item) async {
+    final saved = desk.granted(item);
+    final pending = jobs
+        .where((j) => j.pending && !j.uploading && j.item.id == saved.id)
+        .firstOrNull;
+    if (pending != null) return pending;
+    final job = Transfer(saved, false, 0);
+    jobs.add(job);
+    await _schedule();
+    return job;
+  }
+
+  Future<Entry> cached(Entry item) async {
+    final copy = offline.where((e) => e.id == 'offline:' + item.id).firstOrNull;
+    if (copy != null && await desk.localFile(copy).exists()) return copy;
+    final job = await enqueue(item);
+    if (job.pending) await (_waiters[job.id] ??= Completer<void>()).future;
+    if (job.state != 'complete' || job.output == null)
+      throw Issue(job.reason ?? 'Download stopped.');
+    return job.output!;
+  }
+
+  Future<void> _schedule() async {
+    desk.changed();
+    try {
+      await persist();
+    } catch (_) {
+      for (final t in jobs.where((j) => j.state == 'queued')) {
+        t.state = 'stopped';
+        t.reason = 'Could not save transfer history.';
+        _waiters.remove(t.id)?.complete();
+      }
+      desk.changed();
+      rethrow;
+    }
+    unawaited(_pump());
+  }
+
+  void _check(Transfer t) {
+    desk.api.check();
+    if (t.cancelled) throw Issue.cancelled;
+  }
+
+  Future<void> _pump() async {
+    if (current != null || !desk.active) return;
+    final job = jobs.where((j) => j.state == 'queued').firstOrNull;
+    if (job == null) return;
+    current = job;
+    job
+      ..state = 'running'
+      ..phase = 'Preparing';
+    desk.changed();
+    try {
+      await persist();
+      _check(job);
+      if (job.uploading) {
+        await _upload(job);
+      } else {
+        await desk.reload();
+        _check(job);
+        final e = await desk.media(job.item);
+        _check(job);
+        final reply = mapOf(
+          await desk.api.call('download', {
+            'job': job.id,
+            'file': e.file,
+            'stream': e.stream,
+            'ext': e.ext.isEmpty && e.video ? 'mp4' : e.ext,
+          }),
+        );
+        _check(job);
+        desk.granted(e);
+        final result = Entry(
+          id: 'offline:' + e.id,
+          name: e.name,
+          mime: e.mime,
+          isMovie: e.video,
+          cover: e.cover,
+          local: requiredText(reply['local']),
+          size: requiredCount(reply['size']),
+          date: DateTime.now(),
+        );
+        job.output = result;
+        offline.removeWhere((e) => e.id == result.id);
+        offline.insert(0, result);
+      }
+      job
+        ..state = 'complete'
+        ..done = job.output?.size ?? job.total ?? 0;
+      job.checkpoint.clear();
+      _localCopies = null;
+    } catch (e) {
+      job.state = job.cancelled ? 'stopped' : 'failed';
+      job.reason = job.cancelled
+          ? 'Transfer stopped.'
+          : e is Issue
+          ? e.message
+          : job.uploading
+          ? 'Check My drive before retrying.'
+          : explain(e);
+    } finally {
+      worker?.stop();
+      worker = null;
+      _waiters.remove(job.id)?.complete();
+      if (desk.active) await desk.run(persist);
+      current = null;
+      desk.changed();
+      if (desk.active) unawaited(_pump());
+    }
+  }
+
+  Future<void> _upload(Transfer job) async {
+    final e = job.item;
+    final created = count(job.checkpoint['ecloudId']);
+    if (created != null) {
+      await desk.write(() => _reconcile(job, created), wait: true);
+      return;
+    }
+    Future<void> preflight() async {
+      await desk.account('refresh');
+      await desk.reload();
+      _check(job);
+      _allow(e, job.target);
+    }
+
+    await preflight();
+    final uploader = MultipartUpload(desk.api, () {
+      _check(job);
+      if (desk.member == true) return 0;
+      if (desk.member == null ||
+          e.size! > requiredCount(desk.profile['maxBytes']))
+        throw Issue.refresh;
+      final rate = requiredCount(desk.profile['rate']);
+      if (rate <= 0) throw Issue.refresh;
+      return rate;
+    }, (phase, sent) => progress(job.id, sent, e.size, phase: phase));
+    worker = uploader;
+    await uploader.upload(
+      e,
+      desk.localFile(e),
+      job.target,
+      checkpoint: job.checkpoint,
+      persist: persist,
+      preflight: preflight,
+      serialize: (submit) => desk.write(() async {
+        final id = await submit();
+        job.checkpoint['ecloudId'] = id;
+        await persist();
+        await _reconcile(job, id);
+        return id;
+      }, wait: true),
+    );
+  }
+
+  // Once createFile has returned an ID, retry only the inventory read.
+  Future<void> _reconcile(Transfer job, int id) async {
+    progress(job.id, job.item.size!, job.item.size, phase: 'Checking My drive');
+    desk.invalidate();
+    await desk.reload();
+    _check(job);
+    final saved = desk.inventory[id];
+    if (saved == null ||
+        saved.folder ||
+        saved.parent != job.target ||
+        saved.size != job.item.size) {
+      throw const Issue('Upload awaiting confirmation. Check My drive.');
+    }
+    await desk.mark([saved]);
+    job.ecloudId = id;
+  }
+}

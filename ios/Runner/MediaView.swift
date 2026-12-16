@@ -1,0 +1,157 @@
+import Flutter
+import AVKit
+import QuickLook
+import WebKit
+
+final class MediaFactory: NSObject, FlutterPlatformViewFactory {
+    weak var bridge: StowBridge?
+    init(bridge: StowBridge) { self.bridge = bridge }
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+
+    func create(withFrame frame: CGRect,viewIdentifier viewId: Int64,arguments args: Any?) -> FlutterPlatformView {
+        MainActor.assumeIsolated { MediaView(frame:frame,args:args as? Map ?? [:],bridge:bridge) }
+    }
+}
+
+@MainActor final class MediaView: NSObject, @preconcurrency FlutterPlatformView,
+    QLPreviewControllerDataSource, WKNavigationDelegate, WKUIDelegate {
+    private let container: UIView
+    private let tag: String
+    private weak var bridge: StowBridge?
+    private weak var session: Session?
+    private var child: UIViewController?
+    private var player: AVPlayer?
+    private var loopback: Loopback?
+    private var timeObserver: Any?
+    private var timer: Timer?
+    private var document: URL?
+    private var lastStatus = ""
+    private var fileID = ""
+
+    init(frame: CGRect,args: Map,bridge: StowBridge?) {
+        container = UIView(frame:frame)
+        self.tag = str(args["tag"]) ?? ""
+        self.bridge = bridge
+        super.init()
+        container.clipsToBounds = true
+        container.backgroundColor = UIColor(named:"PageTone")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do { try await self.load(args) }
+            catch { self.event("failed") }
+        }
+    }
+
+    func view() -> UIView { container }
+    private func event(_ state: String) {
+        guard state != lastStatus else { return }
+        lastStatus = state
+        bridge?.emit("media",["tag":tag,"state":state])
+    }
+    private func attach(_ controller: UIViewController) throws {
+        guard let parent = bridge?.account.window?.rootViewController else { throw Issue.invalid }
+        child = controller
+        parent.addChild(controller)
+        insert(controller.view)
+        controller.didMove(toParent:parent)
+    }
+    private func insert(_ view: UIView) {
+        view.frame = container.bounds
+        view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        container.addSubview(view)
+    }
+    private func load(_ args: Map) async throws {
+        if let policy = args["policy"] as? String, ["TERMS_URL","PRIVACY_URL","SITE_URL"].contains(policy),
+           let url = secure(Setup.value(policy)) {
+            let web = WKWebView(frame:container.bounds)
+            web.uiDelegate = self
+            web.navigationDelegate = self
+            web.allowsBackForwardNavigationGestures = true
+            insert(web)
+            web.load(URLRequest(url:url))
+            return
+        }
+        guard let desk = bridge?.account.desk, desk.id == str(args["session"]) else { throw Issue.access }
+        session = desk
+        fileID = str(args["id"]) ?? ""
+        let url: URL
+        if let local = args["local"] as? String {
+            let file = try desk.localFile(local)
+            if local.hasPrefix("Offline/") && file.pathExtension == "m3u8" {
+                let server = try Loopback(manifest:file)
+                loopback = server
+                url = try await server.playURL()
+            } else { url = file }
+        } else if let address = secure(args["url"]), desk.online { url = address }
+        else { throw Issue.invalid }
+        try desk.api.check()
+        if args["play"] as? Bool == true {
+            try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback)
+            let av = AVPlayer(url:url)
+            bridge?.media = self
+            player = av
+            av.defaultRate = desk.record.speed
+            let vc = AVPlayerViewController()
+            vc.player = av
+            vc.allowsPictureInPicturePlayback = true
+            vc.videoGravity = .resizeAspect
+            try attach(vc)
+            if let seconds = desk.record.progress[fileID], seconds > 1 {
+                av.seek(to:CMTime(seconds:seconds,preferredTimescale:600))
+            }
+            timeObserver = av.addPeriodicTimeObserver(forInterval:CMTime(seconds:3,preferredTimescale:600),queue:.main) { [weak self] _ in
+                Task { @MainActor in self?.remember() }
+            }
+            NotificationCenter.default.addObserver(self,selector:#selector(ended),name:.AVPlayerItemDidPlayToEndTime,object:av.currentItem)
+            timer = Timer.scheduledTimer(withTimeInterval:0.35,repeats:true) { [weak self] _ in
+                Task { @MainActor in self?.observe() }
+            }
+            av.play()
+        } else {
+            guard url.isFileURL, QLPreviewController.canPreview(url as NSURL) else { throw Issue.invalid }
+            document = url
+            let preview = QLPreviewController()
+            preview.dataSource = self
+            try attach(preview)
+            event("ready")
+        }
+    }
+    func pause(tag: String?) { if self.tag == tag { player?.pause() } }
+    private func observe() {
+        guard let player else { return }
+        if player.currentItem?.status == .failed { event("failed"); timer?.invalidate() }
+        else if player.timeControlStatus == .playing { event("playing") }
+        else if player.currentItem?.status == .readyToPlay { event("paused") }
+    }
+    private func remember() {
+        guard let session, session.api.active, let time = player?.currentTime().seconds,
+              time.isFinite, time >= 0 else { return }
+        session.record.progress[fileID] = time
+    }
+    @objc private func ended() {
+        player?.seek(to:.zero)
+        if session?.record.loop == true { player?.play() }
+    }
+    deinit {
+        MainActor.assumeIsolated {
+            remember()
+            timer?.invalidate()
+            if let timeObserver { player?.removeTimeObserver(timeObserver) }
+            player?.pause()
+            loopback?.stop()
+            child?.willMove(toParent:nil)
+            child?.view.removeFromSuperview()
+            child?.removeFromParent()
+        }
+    }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { document == nil ? 0 : 1 }
+    func previewController(_ controller: QLPreviewController,previewItemAt index: Int) -> QLPreviewItem { document! as NSURL }
+    func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!) { event("ready") }
+    func webView(_ webView: WKWebView,didFail navigation: WKNavigation!,withError error: Error) { event("failed") }
+    func webView(_ webView: WKWebView,didFailProvisionalNavigation navigation: WKNavigation!,withError error: Error) { event("failed") }
+    func webView(_ webView: WKWebView,createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction,windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil && action.request.url?.scheme == "https" { webView.load(action.request) }
+        return nil
+    }
+}

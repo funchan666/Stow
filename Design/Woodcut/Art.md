@@ -1,8 +1,8 @@
 # Stow · 木刻插画
 
-最新的登录、启动、文件夹和空状态素材见[低饱和度插画](Quiet/Art.md)。下方保留第一版的制作记录，文件类型图标和横幅仍使用该批原稿。
+当前使用 [D 云雾紫](Lilac/Art.md)。下方为第一版制作记录，另可查阅[早期空态设计](Quiet/Art.md)。
 
-所有源图均通过 Garden GPT Image 2 的宿主图像工具原创。切片位于 Stow/Assets.xcassets。仅按图集区域裁分，按钮、文字、状态与业务内容由原生视图提供。
+所有源图均通过 Garden GPT Image 2 的宿主图像工具原创。切片位于 assets/prints。仅按图集区域裁分，按钮、文字、状态与业务内容由Flutter 视图提供。
 
 ## Meadow
 

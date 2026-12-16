@@ -4,7 +4,7 @@
 
 ## 16A-home
 
-[原图](16A-Home.png)
+原稿编号为 16A-Home。
 
 - [参考图 1](../../AppIcon/Round-3/Originals/16A-persimmon.png)
 
@@ -23,9 +23,9 @@ LAYOUT on a 393 by 852 pt artboard. Calm white space, realistic text sizes.
 
 ## 16B-home
 
-[原图](16B-Home.png)
+原稿编号为 16B-Home。
 
-- [参考图 1](16A-Home.png)
+- 参考图 1 为 16A-Home。
 - [参考图 2](../../AppIcon/Round-3/Originals/16B-guava.png)
 
 ```text
@@ -36,9 +36,9 @@ Use an extremely dark warm near-black background with a hint of cherry at the to
 
 ## 16A-share
 
-[原图](16A-Share.png)
+原稿编号为 16A-Share。
 
-- [参考图 1](16A-Home.png)
+- 参考图 1 为 16A-Home。
 
 ```text
 This is a mobile UI design request for a SECOND screen in the same app as the reference image. Design the beautiful “Shared files” selection page of that Stow app in its identical restrained, warm-white editorial iOS style. Produce a single full-bleed flat tall portrait screenshot identical in width and height to the input (899x1750, approx 1:2), from status to home bar. No phone, frame, device, bezel, title outside screen or drop shadow around screen. This is a deep navigation screen. Replace ALL of the home screen content and tab bar. Keep the same typography, controls vocabulary, exact warm-white background, persimmon tint and generous side insets as the input. A refined contact sheet of four cinematic travel files is the visual focus. Grounded, useful, incredibly clean art direction. No blue or stock symbol sets.
@@ -52,10 +52,10 @@ From top to bottom, with precise consistent common edges:
 
 ## 16B-share
 
-[原图](16B-Share.png)
+原稿编号为 16B-Share。
 
-- [参考图 1](16A-Share.png)
-- [参考图 2](16B-Home.png)
+- 参考图 1 为 16A-Share。
+- 参考图 2 为 16B-Home。
 
 ```text
 Edit image 1, the portrait Stow Shared files screen. Same screenshot in NIGHT MODE, with exactly the colors, surfaces, typography and mood of image 2. Image 1 is the sole layout and content master; image 2 is a color guide only. Return a single tall flat edge-to-edge screenshot, same size as image 1 (899 × 1750), no bezel, device or margins. No changes to composition, safe areas, text, spacing or content. Preserve the precise arrangement of the Atacama header, 4 selected, Deselect all, four photos and their filenames, sizes, destination row and its capacity copy. Every character, punctuation and number in the screen should remain identical to image 1. Keep photos absolutely untouched, same color grading, same framing. No tab bar and no extra content.

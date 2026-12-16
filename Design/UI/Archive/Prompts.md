@@ -1,6 +1,6 @@
 # Stow · 首页和链接记录
 
-使用 [原创图标索引](../../Runtime/Index.png) 核对[静态排版稿](Home-Links.png)。屏幕中是示例数据，App 不读取这张稿图。
+早期排版稿曾使用[原创图标索引](../../Runtime/Index.png)和示例数据。旧稿已清理，现行方案见[空状态六屏图](../../Overview/Stow-Empty.png)。
 
 Create an immaculate high fidelity flat UI design proof of Stow, a native iPhone file manager. This image should look IDENTICAL to two meticulously typeset Figma frames aligned directly side by side. Use the uploaded black icon specimen as the visual source for every glyph, with tint applied where specified. CONSTRAINT: exactly TWO adjacent slim tall vertical app screen captures, each 390 logical points wide by 844 high, together forming a near-square portrait composition. Both fill their half completely, first screen from the far left to the center axis, second from the center to far right. No gap. No device hardware, only UI. No outside margins, no mockup frame, no shadows. No text outside the screens. No photography of any kind. No pictures anywhere. No poster, no artwork, no texture, no bevel or gradients, no 3D. Native iOS system typography, precise large/small contrast, calm hierarchy like an expertly designed publishing tool. High clarity. Use clean title-case strings exactly as specified. No fake brands.
 LEFT screen is the quiet warm off-white (#FCFBF8) home view, nearly black text (#272123). Right screen is a deep almost-black raisin (#191517) 'Links' view, warm white text. Both have restrained organic typography: the main top titles alone are bold book serif typeface with tight letter spacing, all other UI modern clean iOS sans serif. 21pt horizontal margins. Small system status area with 9:41 and status icons. No notch. Top bar. Bottom bar pinned. Flat and exceptionally legible. Empty space is intentional.
@@ -22,7 +22,7 @@ Both: bottom anchored horizontal full width unboxed flat tab bars with a single 
 
 ## 浅色界面
 
-当前版本使用 [浅色无标题静态稿](Home-Links-Light.png)，上一版仅作参考。
+这一版尝试了浅色界面并移除页面标题。
 
 Edit the supplied Stow iPhone native UI proof. Keep the fine typography of the file rows, the compact line-drawn icons, the two little punched-out folders and the contents. Output the SAME 2 native iOS screen frames touching side by side with a single thin pale gray vertical hairline at the midpoint. All of the following changes are essential.
 
