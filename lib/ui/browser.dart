@@ -541,7 +541,7 @@ class _BrowserState extends State<Browser> {
   ) {
     final reviewButton = primary(
       'Review',
-      review.isEmpty || adding ? null : () => preview(c, review.first, review),
+      review.isEmpty || adding ? null : () => startReview(c, review),
       secondary: local && d.online,
     );
     if (local) {

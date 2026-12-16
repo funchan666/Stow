@@ -13,6 +13,36 @@ part 'transfers.dart';
 
 enum Guide { welcome, reminder }
 
+class ReviewBatch {
+  ReviewBatch(this.ids, this.files, Json reviews) {
+    for (final id in ids) {
+      final decision = reviews[id]?['decision'];
+      if (decision is String) counts[decision] = (counts[decision] ?? 0) + 1;
+    }
+    for (final file in files) {
+      final decision = reviews[file.id]?['decision'];
+      if (decision == null) next ??= file;
+      if (decision == 'Keep') kept.add(file);
+    }
+  }
+
+  final List<String> ids;
+  final List<Entry> files;
+  final counts = <String, int>{'Keep': 0, 'Revise': 0, 'Hold': 0};
+  final kept = <Entry>[];
+  Entry? next;
+  int get reviewed => counts.values.fold(0, (sum, n) => sum + n);
+  int get unavailable => ids.length - files.length;
+
+  // Never silently omit a missing or locked Keep file from a delivery.
+  bool get canShare =>
+      kept.isNotEmpty &&
+      kept.length == counts['Keep'] &&
+      kept.length <= LinkShelf.maxItems &&
+      kept.first.parent != null &&
+      kept.every((e) => e.node != null && e.parent == kept.first.parent);
+}
+
 class Desk extends ChangeNotifier {
   Desk(this.profile, this.message)
     : api = Gateway(profile['session'], profile['user'], profile['package']);
@@ -168,6 +198,10 @@ class Desk extends ChangeNotifier {
           (verified && storage.available != null && inventory.containsKey(file.node)));
 
   List<String> get batchIds => strings('reviewBatch');
+
+  Future<void> setReviewBatch(Iterable<Entry> files) => patch({
+    'reviewBatch': {for (final file in files) if (!file.folder) file.id}.toList(),
+  });
 
   // Share the same per-file decisions with Reviews. Only the selection is saved.
   ReviewBatch get reviewBatch {

@@ -690,6 +690,7 @@ class _RecentsState extends State<Recents> {
             .firstOrNull;
     final remaining = items.where((e) => e != last).toList();
     final headers = <Widget>[
+      if (d.batchIds.isNotEmpty) group([batchLine(c, d)]),
       if (last != null) _resumeFile(c, last, items, opened != null),
       if (d.transfers.pending > 0) group([transferLine(c, d)]),
       if (d.problem != null) failed(d.problem!, () => d.run(d.refresh)),
@@ -766,7 +767,7 @@ class _RecentsState extends State<Recents> {
                     : Empty(
                         'EmptyRecent',
                         'No recent files',
-                        'Files you open will appear here.',
+                        'Add files to review them together and export your notes.',
                         action: d.picking ? 'Importing…' : 'Add files',
                         tap: d.picking ? null : () => addFiles(c),
                         feature: headers.isEmpty,
@@ -889,7 +890,7 @@ class _StarredState extends State<Starred> {
             child: inset(
               primary(
                 'Review ' + quantity(review.length, 'file'),
-                () => preview(c, review.first, review),
+                () => startReview(c, review),
               ),
             ),
           ),

@@ -524,7 +524,9 @@ Widget reviewLine(BuildContext c, Desk d) => line(
   'Reviews',
   'Edit',
   () => go(c, const Reviews()),
-  detail: d.proofs.isEmpty ? null : 'Read notes or export a CSV.',
+  detail: d.proofs.isEmpty
+      ? 'Select files to review them together.'
+      : 'Read notes or export a CSV.',
 );
 
 class Locations extends StatelessWidget {
@@ -623,6 +625,7 @@ class Locations extends StatelessWidget {
             ),
             const SizedBox(height: 26),
             group([
+              if (d.batchIds.isNotEmpty) batchLine(c, d),
               transferLine(c, d),
               reviewLine(c, d),
               if (d.online)

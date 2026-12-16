@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show FontFeature;
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +20,7 @@ part 'ui/account.dart';
 part 'ui/safety.dart';
 part 'ui/plus.dart';
 part 'ui/preview.dart';
+part 'ui/review_batch.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

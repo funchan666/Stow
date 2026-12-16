@@ -734,7 +734,7 @@ class _ReviewsState extends State<Reviews> {
           Empty(
             'EmptyNotes',
             'No reviews yet',
-            'Open a file and choose Review file to add a note or decision.',
+            'Choose Review file in a preview, or select several files in a folder and tap Review.',
             action: 'Browse files',
             tap: () => browse(c),
             feature: true,
