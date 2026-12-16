@@ -43,7 +43,7 @@ import StoreKit
     private func accountState() -> Map {
         var data: Map = ["retry":account.canRestore,"version":Setup.version,"layout":geometry]
         data["notice"] = account.notice
-        for key in ["TERMS_URL","PRIVACY_URL","SITE_URL"] {
+        for key in Setup.policyKeys {
             data[key] = secure(Setup.value(key))?.absoluteString
         }
         if let desk = account.desk {
@@ -89,6 +89,12 @@ import StoreKit
         }
         switch method {
         case "leave":
+            if args["clearActivity"] as? Bool == true {
+                desk.record.searches.removeAll()
+                desk.record.progress.removeAll()
+                desk.record.recents.removeAll()
+                desk.record.lastOpened = nil
+            }
             if desk.online { account.signOut() } else { account.leaveDevice() }
             return accountState()
         case "pause": media?.pause(tag:str(args["tag"])); return nil
@@ -109,10 +115,17 @@ import StoreKit
             let file = try desk.localFile(path)
             try FileManager.default.removeItem(at:path.hasPrefix("Offline/") ? file.deletingLastPathComponent() : file)
             return nil
-        case "export": files.share(try desk.exportProof(),from:try present()); return nil
+        case "export":
+            let host = try present()
+            let csv = try desk.exportProof(decision:str(args["decision"]))
+            files.share(csv,from:host) {
+                try? FileManager.default.removeItem(at:csv.deletingLastPathComponent())
+            }
+            return nil
         case "share":
             if let local = args["local"] as? String { files.share(try desk.localFile(local),from:try present()) }
             else if let url = secure(args["url"]) { files.share(url,from:try present()) }
+            else if let report = str(args["report"]) { files.share(report,from:try present()) }
             else { throw Issue.invalid }
             return nil
         default: break
@@ -144,6 +157,11 @@ import StoreKit
             await desk.ads.prepare()
             if desk.atRoot { await desk.ads.openIfReady() }
         case "privacy": await desk.ads.privacy()
+        case "reportAd":
+            guard let url = URL(string:"https://support.google.com/ads/troubleshooter/4578507"),
+                  await UIApplication.shared.open(url) else {
+                throw Issue("Could not open Google's ad report form.")
+            }
         case "reward": await desk.ads.reward()
         case "queueAd": desk.ads.queueInterstitial()
         case "ad": await desk.ads.interstitial()

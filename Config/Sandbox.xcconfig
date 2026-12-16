@@ -14,6 +14,7 @@ ORDER_SECOND = 9999
 TERMS_URL =
 PRIVACY_URL =
 SITE_URL =
+ACCOUNT_DELETION_URL =
 // Provisional free-plan values only. Free-tier values may be overridden by quotaConfig.
 UPLOAD_BYTES_PER_SECOND = 37500
 UPLOAD_MAX_BYTES = 100000000

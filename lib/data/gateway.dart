@@ -124,12 +124,12 @@ class Gateway {
     return raw == null ? null : Entry.read(mapOf(raw), fallback: link);
   }
 
-  Future<(String, List<Entry>)> incoming(String link) async {
+  Future<(Entry, List<Entry>)> incoming(String link) async {
     final first = await detail(link);
     if (first == null) throw const Issue('This share is no longer available.');
-    if (!first.folder) return ('Shared files', [first]);
+    if (!first.folder) return (first, [first]);
     return (
-      first.name,
+      first,
       await pages('land-page/list_by_links_page', {
         'externalLinks': link,
         if (first.sort != null) 'sortOrder': first.sort!,

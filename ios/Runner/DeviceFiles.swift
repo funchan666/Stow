@@ -19,8 +19,9 @@ import UniformTypeIdentifiers
     func documentPicker(_ controller: UIDocumentPickerViewController,didPickDocumentsAt urls: [URL]) { finish(urls) }
     private func finish(_ urls: [URL]) { response?.resume(returning:urls); response = nil }
 
-    func share(_ item: Any, from host: UIViewController) {
+    func share(_ item: Any, from host: UIViewController, onFinish: (() -> Void)? = nil) {
         let panel = UIActivityViewController(activityItems:[item],applicationActivities:nil)
+        panel.completionWithItemsHandler = { _,_,_,_ in onFinish?() }
         if let pop = panel.popoverPresentationController {
             pop.sourceView = host.view
             let area = host.view.safeAreaLayoutGuide.layoutFrame

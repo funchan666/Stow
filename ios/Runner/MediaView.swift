@@ -61,9 +61,11 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
         container.addSubview(view)
     }
     private func load(_ args: Map) async throws {
-        if let policy = args["policy"] as? String, ["TERMS_URL","PRIVACY_URL","SITE_URL"].contains(policy),
+        if let policy = args["policy"] as? String, Setup.policyKeys.contains(policy),
            let url = secure(Setup.value(policy)) {
-            let web = WKWebView(frame:container.bounds)
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let web = WKWebView(frame:container.bounds, configuration:configuration)
             web.uiDelegate = self
             web.navigationDelegate = self
             web.allowsBackForwardNavigationGestures = true
@@ -149,6 +151,15 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!) { event("ready") }
     func webView(_ webView: WKWebView,didFail navigation: WKNavigation!,withError error: Error) { event("failed") }
     func webView(_ webView: WKWebView,didFailProvisionalNavigation navigation: WKNavigation!,withError error: Error) { event("failed") }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, url.scheme == "mailto", action.navigationType == .linkActivated {
+            decisionHandler(.cancel)
+            UIApplication.shared.open(url)
+            return
+        }
+        decisionHandler(action.request.url?.scheme == "https" ? .allow : .cancel)
+    }
     func webView(_ webView: WKWebView,createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction,windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.targetFrame == nil && action.request.url?.scheme == "https" { webView.load(action.request) }

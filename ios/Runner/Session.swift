@@ -5,6 +5,7 @@ struct Record: Codable {
     var recents: [String] = []
     var lastOpened: String?
     var searches: [String] = []
+    var rememberSearches: Bool?
     var progress: [String:Double] = [:]
     var proof: [String:Proof] = [:]
     var rewardDay = ""
@@ -123,6 +124,7 @@ struct Limits {
         } catch {
             if generation == profileVersion && requireRelease { remote = [:] }
         }
+        if generation == profileVersion { await ads.refreshEligibility() }
         tick()
         changed()
     }
@@ -140,16 +142,27 @@ struct Limits {
         let extra = record.rewardDay == rewardDay ? record.rewards.count : 0
         return try? sumBytes([base] + Array(repeating:limits.reward,count:extra))
     }
-    func exportProof() throws -> URL {
-        let url = root.appending(path:"Stow-review.csv")
+    func exportProof(decision: String?) throws -> URL {
+        if let decision, !["Keep","Revise","Hold"].contains(decision) { throw Issue.invalid }
         func csv(_ text: String) -> String {
             let safe = "=+-@\t\r".contains(text.first ?? " ") ? "'" + text : text
             return "\"" + safe.replacingOccurrences(of:"\"",with:"\"\"") + "\""
         }
-        let rows = record.proof.values.sorted { $0.title < $1.title }.map {
-            [$0.title,$0.decision,$0.comment].map(csv).joined(separator:",")
+        let rows = record.proof.values
+            .filter { decision == nil || $0.decision == decision }
+            .sorted { $0.title < $1.title }
+            .map { [$0.title,$0.decision,$0.comment].map(csv).joined(separator:",") }
+        guard !rows.isEmpty else { throw Issue("No matching reviews to export.") }
+        let directory = URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
+        let url = directory.appending(path:"Stow-\(decision ?? "review").csv")
+        let data = Data(("File,Decision,Notes\r\n" + rows.joined(separator:"\r\n")).utf8)
+        do {
+            try data.write(to:url,options:[.atomic,.completeFileProtection])
+        } catch {
+            try? FileManager.default.removeItem(at:directory)
+            throw error
         }
-        try ("File,Decision,Notes\r\n" + rows.joined(separator:"\r\n")).write(to:url,atomically:true,encoding:.utf8)
         return url
     }
 }
@@ -186,6 +199,7 @@ extension Session {
         state["newUser"] = newUser
         state["collections"] = (remote["lcList"] as? Map)?["us"]
         state["shareUrl"] = str(remote["shareUrl"])
+        state["lastAd"] = ads.lastImpression
         return state
     }
 
@@ -207,6 +221,16 @@ extension Session {
         if fm.fileExists(atPath:index.path) {
             result["manifest"] = try String(contentsOf:index,encoding:.utf8)
         }
+        let hidden = root.appending(path:"Private/HiddenShares.json")
+        if online && fm.fileExists(atPath:hidden.path) {
+            do {
+                let data = try Data(contentsOf:hidden)
+                guard let shares = try JSONSerialization.jsonObject(with:data) as? [Map] else { throw Issue.invalid }
+                result["hiddenShares"] = shares
+            } catch {
+                result["hiddenShares"] = false
+            }
+        }
         return result
     }
 
@@ -214,6 +238,16 @@ extension Session {
         let defaults = UserDefaults.standard
         if let stars = args["stars"] as? [String] { defaults.set(stars,forKey:key+".starred.v1") }
         if let links = args["links"] as? [String:String] { defaults.set(links,forKey:key+".shareUrls.v1") }
+        if let hidden = args["hiddenShares"] as? [Map] {
+            guard online else { throw Issue.access }
+            var dir = root.appending(path:"Private",directoryHint:.isDirectory)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try dir.setResourceValues(flags)
+            try JSONSerialization.data(withJSONObject:hidden).write(
+                to:dir.appending(path:"HiddenShares.json"),options:[.atomic,.completeFileProtection])
+        }
         if let json = args["manifest"] as? String {
             try Data(json.utf8).write(to:root.appending(path:"Transfers.json"),
                                       options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
@@ -221,7 +255,8 @@ extension Session {
         if let patch = args["record"] as? Map {
             // Keep reward and ad state owned by the native consent callback.
             var fields = try JSONSerialization.jsonObject(with:JSONEncoder().encode(record)) as? Map ?? [:]
-            for name in ["recents","lastOpened","proof","progress","searches","tutorial","videoTutorial","loop","speed","pendingSaves","remindDay","welcome"] {
+            for name in ["recents","lastOpened","proof","progress","searches","rememberSearches",
+                         "tutorial","videoTutorial","loop","speed","pendingSaves","remindDay","welcome"] {
                 if let value = patch[name] { fields[name] = value }
             }
             record = try JSONDecoder().decode(Record.self,from:JSONSerialization.data(withJSONObject:fields))

@@ -8,6 +8,7 @@ import 'models.dart';
 import 'multipart.dart';
 
 part 'publishing.dart';
+part 'safety.dart';
 part 'transfers.dart';
 
 enum Guide { welcome, reminder }
@@ -20,6 +21,7 @@ class Desk extends ChangeNotifier {
   final void Function(String) message;
   late final transfers = TransferQueue(this);
   late final sharing = LinkShelf(this);
+  late final safety = ShareSafety(this);
   List<String> stars = [];
   List<Entry> devices = [], collections = [];
   Map<int, Entry> inventory = {};
@@ -88,6 +90,7 @@ class Desk extends ChangeNotifier {
       record = mapOf(data['record']);
       stars = List<String>.from(data['stars']);
       sharing.urls = Map<String, String>.from(data['links']);
+      safety.restore(data['hiddenShares']);
       transfers.restore(data['manifest']);
       workspaceReady = true;
       onWorkspace();
@@ -140,8 +143,53 @@ class Desk extends ChangeNotifier {
   }
 
   List<String> strings(String key) => List<String>.from(record[key] ?? []);
+  bool get rememberSearches => record['rememberSearches'] == true;
+
+  Future<void> rememberSearch(String query, {required bool pasted}) async {
+    if (!rememberSearches ||
+        pasted ||
+        query.trim().isEmpty ||
+        query.length > 120 ||
+        RegExp(r'[/:?#=&\r\n]').hasMatch(query)) {
+      return;
+    }
+    await patch({
+      'searches': {query, ...strings('searches')}.take(15).toList(),
+    });
+  }
+
   Json get proofs => fields(record['proof']);
   Json proof(String id) => fields(record['proof']?[id]);
+
+  ({int reviewed, int total, int? next}) reviewProgress(
+    List<Entry> files,
+    int current,
+  ) {
+    final saved = proofs;
+    final seen = <String>{};
+    var reviewed = 0;
+    int? next;
+    for (var offset = 0; offset < files.length; offset++) {
+      final i = (current + offset) % files.length;
+      final file = files[i];
+      if (file.folder || isLocked(file)) continue;
+      // Preview resolves saved shares to drive nodes before opening.
+      if (file.local == null &&
+          (!verified ||
+              storage.available == null ||
+              !inventory.containsKey(file.node))) {
+        continue;
+      }
+      if (!seen.add(file.id)) continue;
+      if (saved.containsKey(file.id)) {
+        reviewed++;
+      } else if (i != current) {
+        next ??= i;
+      }
+    }
+    return (reviewed: reviewed, total: seen.length, next: next);
+  }
+
   bool isStar(Entry file) => stars.contains(file.starKey);
   Future<void> toggleStar(Entry file) async {
     final before = stars;
@@ -319,7 +367,7 @@ class Desk extends ChangeNotifier {
         .whereType<String>()
         .toSet();
     try {
-      final result = await api.metadata(sources);
+      final result = await api.metadata(sources.where((s) => !safety.hidesCode(s)));
       collections = sources.map((id) => result[id]).whereType<Entry>().toList();
       collectionIssue = null;
     } catch (_) {

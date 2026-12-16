@@ -1,5 +1,9 @@
 part of '../main.dart';
 
+const _plusStorage = '10 TB';
+const _plusStorageLabel = '$_plusStorage of cloud storage';
+const _plusSummary = '$_plusStorage, faster transfers and no ads.';
+
 class _PlusEntry extends StatelessWidget {
   const _PlusEntry({required this.member});
   final bool? member;
@@ -25,7 +29,7 @@ class _PlusEntry extends StatelessWidget {
             [
               title,
               Text(
-                '10 TB of storage',
+                '$_plusStorage of storage',
                 style: body.copyWith(fontSize: 15, color: actionInk),
               ),
               little,
@@ -87,7 +91,7 @@ class _PlusEntry extends StatelessWidget {
           );
         },
       ),
-      label: 'Stow Plus, 10 TB of cloud storage. $label',
+      label: 'Stow Plus, $_plusStorageLabel. $label',
     );
   }
 }
@@ -108,7 +112,7 @@ const _perks = [
 
 Widget _benefits({bool full = false, bool includeSpace = false}) => stackOf([
   for (final (icon, label, detail) in [
-    if (includeSpace) ('PineFolder', '10 TB of cloud storage', ''),
+    if (includeSpace) ('PineFolder', _plusStorageLabel, ''),
     ..._perks,
   ])
     Row(
@@ -261,7 +265,7 @@ Widget _plusHero({bool compact = false}) => Semantics(
   child: stackOf([
     if (!compact) art('PlusCloud', height: 114),
     Text(
-      '10 TB of cloud storage',
+      _plusStorageLabel,
       textAlign: TextAlign.center,
       style: heading.copyWith(
         color: actionInk,

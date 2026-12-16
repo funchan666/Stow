@@ -1,10 +1,10 @@
 # Stow · Flutter 沙盒工程
 
-[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [测试环境](Config/Sandbox.xcconfig) · [浅丁香紫六屏静态设计稿](Design/Overview/Stow-Light.png) · [账户与订阅静态稿](Design/Overview/Stow-Plus.png) · [插画与空态](Design/Woodcut/Lilac/Art.md)
+[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [测试环境](Config/Sandbox.xcconfig) · [24 屏产品说明图](Design/Overview/Product/Stow-Product-HD.png) · [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg) · [插画与空态](Design/Woodcut/Lilac/Art.md)
 
 Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，目标为 iOS 17 及以上的 iPhone 和 iPad，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。签名团队尚未配置。
 
-[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 白底描边款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两者共用协议勾选和登录中状态，实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。上方六屏静态稿早于这次替换，首屏按钮以 SDK 实际显示为准。
+[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 白底描边款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两者共用协议勾选和登录中状态，实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
 
 **Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `devapi.io-jp.com`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
 
@@ -14,7 +14,14 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 - **Files** 中的深紫松林文件夹打开 My drive，浅紫月亮文件夹打开 On this device。中间加号保留当前页面，登录后可上传到根目录、导入本机或新建文件夹。本机模式直接打开文档选择器。进入自建文件夹后可向该目录上传。登录后在本机目录通过 Select 多选文件，Upload 按钮显示文件数。确认目标目录并成功入队后打开 Transfers。
 - **Starred** 按账户保留收藏标识。可以查找、排序、切换列表与网格，用 To review 筛出尚未审阅的文件。目录多选可同时包含文件和文件夹，Review 只打开其中的文件。
 - **Account** 提供存储和套餐详情、播放速度、重复播放、协议与账户操作。可从 Account 或 Files 进入 Reviews 和 Transfers。
-- **预览** 下滑打开下一项，上滑返回上一项。长文档从左右边缘切换，视频底部保留进度条手势。也可点 Previous 和 Next。文件审阅支持 Keep、Revise 和 Hold，可编辑备注、分类回看和导出 CSV。审阅内容只保存在本机，分享文件不会附带批注。
+- **预览** 下滑打开下一项，上滑返回上一项。长文档从左右边缘切换，视频底部保留进度条手势。也可点 Previous 和 Next。文件审阅支持 Keep、Revise 和 Hold。Save & review next 保存意见后跳到本组下一份可访问、未审阅的文件。Reviews 按当前筛选导出 CSV，选择 All 可导出全部。分享面板关闭后清理临时 CSV，分享原文件不会附带本机批注。
+
+## 隐私与安全
+
+- **共享内容** 首页合集、搜索结果与接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。Account → Privacy & safety → Hidden shares 可查看、解除屏蔽或主动分享举报记录。分享标识可能授予访问权限。当前没有自动举报渠道或可靠的发布者标识。
+- **搜索** Paste 只填入文本，提交后原文及用户 ID 送到 search-check。本机搜索历史默认关闭，可开启或清空。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
+- **账号删除** 仅在配置 `ACCOUNT_DELETION_URL` 后显示 Delete account。该 HTTPS 地址必须直达可发起真实删除的页面。官网、协议、客服和退出登录均不能替代注销。服务端需要处理身份确认、删除、令牌撤销和结果通知。
+- **广告** 成功刷新同意状态并获准请求后，仅为符合条件的免费账户请求普通受众的非个性化广告。Account → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
 
 ## 引导和弹窗
 
@@ -27,7 +34,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 ## 上传和分享
 
-按本次提供的《ecloud-api (6).md》第五章实现。以下地址均相对 Ecloud 前缀。S3 对象请求使用独立客户端，既不转发 Ecloud 凭证，也不跟随重定向。
+以下接口均相对 Ecloud 前缀。S3 对象请求使用独立客户端，不转发 Ecloud 凭证，不跟随重定向。
 
 | 步骤 | 接口和处理 |
 | --- | --- |
@@ -54,6 +61,6 @@ Transfers 为前台串行队列，导入时先复制文件到本机，校验整�
 - [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。广告依赖同意状态、账户权益与匹配的测试广告位。政策地址尚空，应用内提供沙盒说明，官网入口隐藏。
 - [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。针对本机 27.2 SDK 编写新区域读取逻辑，运行时从 iOS 27.1 开始使用，早期系统沿用普通安全区。
 
-## 核对范围
+## 测试用例
 
-已核对源码、接口字段、工程配置、素材引用及变更范围。新增[引导与文件用例](test/library_test.dart)、[上传、分享与转存用例](test/publishing_test.dart)和 [iOS 会话用例](ios/RunnerTests/RunnerTests.swift)，本次未执行。未编译、运行分析器、启动模拟器、安装真机、验证 Duo 切换或联调服务。设计稿仅作视觉参考。登录、支付恢复、广告、媒体、上传分享和旧数据升级仍需运行验证。正式分发前需另行核实独立包身份、签名、隐私说明、商品及账号管理服务。
+[引导与文件](test/library_test.dart) · [上传、分享与转存](test/publishing_test.dart) · [iOS 会话](ios/RunnerTests/RunnerTests.swift)

@@ -228,6 +228,7 @@ class _PreviewState extends State<Preview> {
   Future<void> review() async {
     if (editing) return;
     editing = true;
+    final current = index;
     hide?.cancel();
     lesson?.cancel();
     setState(() {
@@ -238,9 +239,22 @@ class _PreviewState extends State<Preview> {
       await d.run(() async {
         await d.api.call('pause', {'tag': tag});
       });
-    if (mounted)
-      await panel<void>(context, 'Review file', (c) => ReviewEditor(d, item));
-    editing = false;
+    bool stillHere() => mounted && d.active && current == index &&
+        ModalRoute.isCurrentOf(context) == true;
+    try {
+      if (!stillHere()) return;
+      final progress = d.reviewProgress(widget.files, current);
+      final advance = await panel<bool>(
+        context,
+        'Review file',
+        (c) => ReviewEditor(d, widget.files[current], progress),
+      );
+      if (advance != true || !stillHere()) return;
+      final next = d.reviewProgress(widget.files, current).next;
+      if (next != null) step(next - current);
+    } finally {
+      editing = false;
+    }
   }
 
   Widget stage() {
@@ -587,9 +601,10 @@ class _PreviewState extends State<Preview> {
 }
 
 class ReviewEditor extends StatefulWidget {
-  const ReviewEditor(this.desk, this.item, {super.key});
+  const ReviewEditor(this.desk, this.item, this.progress, {super.key});
   final Desk desk;
   final Entry item;
+  final ({int reviewed, int total, int? next}) progress;
   @override
   State<ReviewEditor> createState() => _ReviewEditorState();
 }
@@ -606,7 +621,7 @@ class _ReviewEditorState extends State<ReviewEditor> {
     super.dispose();
   }
 
-  Future<void> save({bool remove = false}) async {
+  Future<void> save({bool remove = false, bool advance = false}) async {
     if (busy) return;
     setState(() => busy = true);
     final d = widget.desk, item = widget.item;
@@ -622,7 +637,9 @@ class _ReviewEditorState extends State<ReviewEditor> {
     }
     try {
       await d.patch({'proof': data});
-      if (mounted) Navigator.pop(context);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context, advance);
+      }
     } catch (e) {
       if (mounted)
         setState(() {
@@ -634,6 +651,11 @@ class _ReviewEditorState extends State<ReviewEditor> {
 
   @override
   Widget build(BuildContext c) => stackOf([
+    if (widget.progress.total > 1)
+      Text(
+        '${widget.progress.reviewed} of ${widget.progress.total} reviewed',
+        style: accentLabel,
+      ),
     Text(
       widget.item.name,
       style: small,
@@ -653,7 +675,16 @@ class _ReviewEditorState extends State<ReviewEditor> {
     ),
     field(notes, 'Add a note (optional)', lines: 6),
     if (problem != null) Text(problem!, style: small.copyWith(color: risk)),
-    primary(busy ? 'Saving…' : 'Save review', busy ? null : () => save()),
+    if (widget.progress.next != null)
+      primary(
+        busy ? 'Saving…' : 'Save & review next',
+        busy ? null : () => save(advance: true),
+      ),
+    primary(
+      busy && widget.progress.next == null ? 'Saving…' : 'Save review',
+      busy ? null : () => save(),
+      secondary: widget.progress.next != null,
+    ),
     if (previous.isNotEmpty)
       link(
         'Delete review',
@@ -779,12 +810,18 @@ class _ReviewsState extends State<Reviews> {
         ],
       ),
       leading: 'Reviews',
-      footer: primary(
-        'Export all reviews (.csv)',
-        () => d.run(() async {
-          await d.api.call('export');
-        }),
-      ),
+      footer: ids.isEmpty
+          ? null
+          : primary(
+              filter == 'All'
+                  ? 'Export all reviews (.csv)'
+                  : 'Export $filter · ${ids.length} (.csv)',
+              () => d.run(() async {
+                await d.api.call('export', {
+                  if (filter != 'All') 'decision': filter,
+                });
+              }),
+            ),
     );
   }
 }

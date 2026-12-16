@@ -152,7 +152,11 @@ private struct ReceiptBinding: Codable {
         var data: Map = ["purchaseID":binding.purchase,"transactionId":tx.map { String($0.id) } ?? "",
                          "verificationData":receipt,"status":status,"sandBoxTest":binding.sandbox]
         if let ios = desk.remote["ios"] as? Map, let key = str(ios["iosVerifyShareKey"]) { data["iosVerifyShareKey"] = key }
-        _ = try await desk.api.call("/app-api/flow/rights-order/buySuccess","POST",body:data)
+        let result = try await desk.api.call("/app-api/flow/rights-order/buySuccess","POST",body:data)
+        guard let confirmed = result as? NSNumber,
+              CFGetTypeID(confirmed) == CFBooleanGetTypeID(), confirmed.boolValue else {
+            throw Issue("The store transaction has not been confirmed.")
+        }
     }
     private func deliver(_ tx: Transaction) async {
         guard let desk, desk.online, tx.revocationDate == nil, tx.environment == .sandbox,

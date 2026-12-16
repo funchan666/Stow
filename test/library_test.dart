@@ -11,12 +11,18 @@ class _LibraryDesk extends Desk {
         'online': true,
       }, (_) {});
 
+  Json saved = {};
+  bool rejectWrite = false;
+
   @override
-  Future<void> persist(Json data) async {}
+  Future<void> persist(Json data) async {
+    if (rejectWrite) throw Issue.space;
+    saved.addAll(data);
+  }
 }
 
 void main() {
-  late Desk desk;
+  late _LibraryDesk desk;
   late Entry device, cloud;
 
   Entry photo(String token) => Entry(
@@ -43,6 +49,73 @@ void main() {
     desk.storage = Storage(desk.inventory, 100);
   });
   tearDown(() => desk.dispose());
+
+  test('Hidden aliases survive reopening without hiding owned copies', () async {
+    final share = Entry.read({
+      'name': 'sample.png',
+      'shortLink': 'hit',
+      'landingPage': 'page',
+      'flow_virtual_net_disk': 'save',
+    }, hit: true);
+    final alias = Entry(id: 'share:page', name: share.name, source: 'page');
+    final copy = Entry(id: 'cloud:42', node: 42, name: share.name, source: 'save');
+    var changes = 0;
+    desk.addListener(() => changes++);
+    await desk.safety.hide(share, reason: 'Spam or scam');
+    await desk.safety.hide(alias);
+    expect(changes, 1);
+    expect(desk.safety.visible([share, alias, device, copy]), [device, copy]);
+    final reopened = _LibraryDesk();
+    addTearDown(reopened.dispose);
+    expect(reopened.safety.hides(share), isFalse);
+    reopened.safety.restore(desk.saved['hiddenShares']);
+    expect(reopened.safety.hidesCode('hit'), isTrue);
+    expect(reopened.safety.hidesCode('save'), isTrue);
+    final report = reopened.safety.items.single;
+    expect(report.reason, 'Spam or scam');
+    await reopened.safety.restoreItem(report);
+    expect(reopened.safety.hides(alias), isFalse);
+    expect(reopened.saved['hiddenShares'], isEmpty);
+  });
+
+  test('A failed block is never shown as saved', () async {
+    final share = Entry(id: 'share:one', name: 'one', source: 'one');
+    desk.rejectWrite = true;
+    await expectLater(desk.safety.hide(share), throwsA(Issue.space));
+    expect(desk.safety.visible([share]), [share]);
+    desk.rejectWrite = false;
+    await desk.safety.hide(share);
+    expect(desk.safety.items.single.reason, isNull);
+  });
+
+  test('Unreadable blocks pause incoming content without losing files', () async {
+    final share = Entry(id: 'share:one', name: 'one', source: 'one');
+    desk.safety.restore([{'keys': []}]);
+    expect(desk.safety.visible([share, cloud, device]), [cloud, device]);
+    expect(desk.safety.hidesCode('one'), isTrue);
+    await expectLater(desk.safety.hide(share), throwsA(Issue.invalid));
+    expect(desk.saved, isEmpty);
+  });
+
+  test('History is opt-in and ignores the Paste shortcut and links', () async {
+    await desk.rememberSearch('draft', pasted: false);
+    expect(desk.saved, isEmpty);
+    await desk.patch({'rememberSearches': true});
+    await desk.rememberSearch('secret', pasted: true);
+    await desk.rememberSearch('drive.invalid/secret', pasted: false);
+    await desk.rememberSearch(' draft ', pasted: false);
+    expect(desk.strings('searches'), [' draft ']);
+  });
+
+  test('Review next wraps and skips duplicates and unsaved shares', () {
+    final share = Entry(id: 'share:one', name: 'one', source: 'one');
+    final files = [device, cloud, share, cloud];
+    expect(desk.reviewProgress(files, 1), (reviewed: 0, total: 2, next: 0));
+    desk.record['proof'] = {device.id: {'decision': 'Revise'}};
+    expect(desk.reviewProgress(files, 1), (reviewed: 1, total: 2, next: null));
+    desk.verified = false;
+    expect(desk.reviewProgress(files, 0).total, 1);
+  });
 
   test(
     'Welcome and daily guides are exclusive and wait for a free account',

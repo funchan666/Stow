@@ -403,13 +403,14 @@ class FileList extends StatelessWidget {
     this.refresh,
     this.empty,
     this.actions = true,
+    this.onMore,
     super.key,
   });
   final List<Entry> files;
   final bool grid, actions, flat, selectTiles;
   final List<Widget> headers;
   final Widget? empty;
-  final ValueChanged<Entry>? open, toggle;
+  final ValueChanged<Entry>? open, toggle, onMore;
   final bool Function(Entry)? selected;
   final Future<void> Function()? refresh;
   @override
@@ -425,7 +426,11 @@ class FileList extends StatelessWidget {
         }
       }
 
-      final more = actions ? () => itemMenu(context, d, e) : null;
+      final more = onMore != null
+          ? () => onMore!(e)
+          : actions
+          ? () => itemMenu(context, d, e)
+          : null;
       final choose = toggle == null ? null : () => toggle!(e);
       final on = selected?.call(e) ?? false;
       if (grid && !large(context) && selectTiles && choose != null) {
@@ -668,6 +673,7 @@ class _RecentsState extends State<Recents> {
   @override
   Widget build(BuildContext c) {
     final d = watch(c), pool = d.recent;
+    final collections = d.safety.visible(d.collections);
     final items = order.apply(
       pool.where(
         (e) => filter == 'All' || (filter == 'Drive') == (e.local == null),
@@ -690,11 +696,10 @@ class _RecentsState extends State<Recents> {
       if (d.localIssue != null) failed(d.localIssue!, d.reloadLocal),
       if (d.collectionIssue != null)
         failed(d.collectionIssue!, () => d.run(d.refreshHome)),
-      if (d.collections.isNotEmpty) ...[
+      if (collections.isNotEmpty) ...[
         caption('Shared collections'),
         group([
-          for (final entry in d.collections)
-            fileLine(c, entry, () => incoming(c, entry.source)),
+          for (final entry in collections) sharedLine(c, d, entry),
         ]),
       ],
       if (pool.isNotEmpty)

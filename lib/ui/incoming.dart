@@ -5,6 +5,10 @@ void incoming(BuildContext c, String? source) {
     app(c).message('This item has no share code.');
     return;
   }
+  if (watch(c).safety.hidesCode(source)) {
+    app(c).message('This share is hidden. Manage it in Privacy & safety.');
+    return;
+  }
   go(c, Incoming(source), 'incoming/$source');
 }
 
@@ -22,15 +26,6 @@ class _LookupState extends State<Lookup> {
   bool busy = false;
   int version = 0;
   List<Entry> results = [];
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initial.isNotEmpty)
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) search(widget.initial);
-      });
-  }
-
   @override
   void dispose() {
     input.dispose();
@@ -54,12 +49,7 @@ class _LookupState extends State<Lookup> {
       reset();
       query = value;
       input.text = value;
-      if (value.trim().isNotEmpty)
-        d.run(
-          () => d.patch({
-            'searches': {value, ...d.strings('searches')}.take(15).toList(),
-          }),
-        );
+      d.run(() => d.rememberSearch(value, pasted: widget.initial == value));
     }
     final id = ++version;
     setState(() {
@@ -82,7 +72,9 @@ class _LookupState extends State<Lookup> {
   @override
   Widget build(BuildContext c) {
     d = watch(c);
-    final history = d.strings('searches');
+    final history = d.rememberSearches ? d.strings('searches') : <String>[];
+    if (d.safety.unavailable) return const HiddenShares();
+    final matches = d.safety.visible(results);
     return Screen(
       Column(
         children: [
@@ -105,6 +97,11 @@ class _LookupState extends State<Lookup> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
                 if (query == null) ...[
+                  Text(
+                    'Search sends this text and your account ID to Stow.',
+                    style: small,
+                  ),
+                  gap,
                   if (history.isEmpty)
                     const Empty(
                       'EmptyFind',
@@ -127,12 +124,13 @@ class _LookupState extends State<Lookup> {
                     ]),
                   ],
                 ] else ...[
-                  for (final item in results)
-                    fileLine(c, item, () => incoming(c, item.source)),
+                  for (final item in matches) sharedLine(c, d, item),
                   if (busy)
                     busyText('Searching…')
                   else if (issue != null)
                     failed(issue!, () => search(query!, more: cursor != null))
+                  else if (matches.isEmpty && results.isNotEmpty)
+                    hiddenNotice(c, cursor == null ? null : () => search(query!, more: true))
                   else if (results.isEmpty)
                     const Empty(
                       'EmptyFind',
@@ -168,8 +166,9 @@ class Incoming extends StatefulWidget {
 class _IncomingState extends State<Incoming> {
   late Desk d;
   bool loading = true, busy = false, grid = false;
-  List<Entry> files = [];
-  String title = 'Shared files';
+  List<Entry> _items = [];
+  Entry? root;
+  List<Entry> get files => d.safety.visible(_items);
   String? issue;
   int target = 0;
   final excluded = <String>{};
@@ -182,16 +181,16 @@ class _IncomingState extends State<Incoming> {
   }
 
   Future<void> load() async {
-    if (busy || !mounted) return;
+    if (busy || !mounted || d.safety.hidesCode(widget.linkCode)) return;
     setState(() {
       loading = true;
       issue = null;
     });
     try {
-      final (name, items) = await d.api.incoming(widget.linkCode);
+      final (share, items) = await d.api.incoming(widget.linkCode);
       if (!mounted) return;
-      title = name;
-      files = items;
+      root = share;
+      _items = items;
       await d.reload();
     } catch (e) {
       issue = explain(e);
@@ -212,7 +211,7 @@ class _IncomingState extends State<Incoming> {
   }
 
   Future<void> open(Entry e) async {
-    if (loading || busy || !visible) return;
+    if (loading || busy || !visible || d.safety.hides(e)) return;
     if (e.folder) {
       incoming(context, e.source);
       return;
@@ -300,10 +299,7 @@ class _IncomingState extends State<Incoming> {
                   if (free) ...[
                     illustratedSummary(
                       'MoonFolder',
-                      Text(
-                        'Plus includes 10 TB, faster transfers and no ads.',
-                        style: strong,
-                      ),
+                      Text('Plus includes $_plusSummary', style: strong),
                     ),
                     primary('See Plus plans', () => Navigator.pop(ctx, 'plus')),
                   ],
@@ -378,6 +374,11 @@ class _IncomingState extends State<Incoming> {
   @override
   Widget build(BuildContext context) {
     d = watch(context);
+    final share = root;
+    if (d.safety.hidesCode(widget.linkCode) || (share != null && d.safety.hides(share))) {
+      return Screen(centered(hiddenNotice(context)), leading: 'Shared files');
+    }
+    final files = this.files;
     final selected = files.where((e) => !excluded.contains(e.id)).toList();
     final singleVideo =
         files.length == 1 &&
@@ -388,6 +389,9 @@ class _IncomingState extends State<Incoming> {
       FileList(
         files,
         actions: false,
+        onMore: busy || loading || share?.folder != true
+            ? null
+            : (e) => shareOptions(context, d, e),
         grid: grid,
         open: (e) {
           if (!busy) open(e);
@@ -431,6 +435,8 @@ class _IncomingState extends State<Incoming> {
             ? busyText()
             : issue != null
             ? null
+            : _items.isNotEmpty
+            ? hiddenNotice(context)
             : Empty(
                 'EmptyDirectory',
                 'No files here',
@@ -439,10 +445,14 @@ class _IncomingState extends State<Incoming> {
                 tap: load,
               ),
       ),
-      leading: title,
+      leading: share?.folder == true ? share!.name : 'Shared files',
       actions: [
         if (!large(context))
           gridButton(grid, () => setState(() => grid = !grid)),
+        if (share != null)
+          tapIcon('More', 'Share safety options', busy || loading
+              ? null
+              : () => shareOptions(context, d, share)),
       ],
       footer: files.isEmpty
           ? null

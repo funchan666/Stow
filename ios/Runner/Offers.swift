@@ -7,15 +7,20 @@ import UIKit
     weak var account: SignIn?
     private var ad: AnyObject?
     private var slot = 0
+    private var responseID: String?
+    private(set) var lastImpression: Map?
+    private var consentChecked = false
+    private var changingPrivacy = false
     private var completion: CheckedContinuation<Void,Never>?
     var presenting = false
     var privacyRequired = false
-    var ready = false
+    private var ready = false
     var loading = false
 
     init(_ desk: Session) { self.desk = desk; super.init() }
     private func available(_ type: Int) -> String? {
-        guard let desk, desk.online, desk.member == false, ready, ConsentInformation.shared.canRequestAds,
+        guard let desk, desk.online, desk.member == false, ready, !changingPrivacy,
+              ConsentInformation.shared.canRequestAds,
               let app = Bundle.main.object(forInfoDictionaryKey:"GADApplicationIdentifier") as? String,
               let publisher = app.components(separatedBy:"~").first,
               let ads = desk.remote["adList"] as? [Map] else { return nil }
@@ -39,22 +44,43 @@ import UIKit
         desk?.record.pendingAd == true && !presenting && !loading && available(3) != nil
     }
     func prepare() async {
-        guard let desk, let controller = account?.presenter else { return }
+        guard let desk, desk.online, !changingPrivacy else { return }
+        changingPrivacy = true
+        defer { changingPrivacy = false }
+        ready = false
+        consentChecked = false
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with:RequestParameters())
             try desk.api.check()
+            guard let controller = account?.presenter else { return }
             try await ConsentForm.loadAndPresentIfRequired(from:controller)
-        } catch { ready = false }
+            consentChecked = true
+        } catch { consentChecked = false }
+        await refreshEligibility()
+    }
+    func refreshEligibility() async {
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-        if ConsentInformation.shared.canRequestAds && desk.online {
-            _ = await MobileAds.shared.start()
-            ready = true
+        guard let desk, desk.online, desk.member == false, consentChecked,
+              ConsentInformation.shared.canRequestAds else {
+            ready = false
+            return
         }
+        guard !ready else { return }
+        let config = MobileAds.shared.requestConfiguration
+        config.publisherPrivacyPersonalizationState = .disabled
+        config.setPublisherFirstPartyIDEnabled(false)
+        config.maxAdContentRating = .general
+        _ = await MobileAds.shared.start()
+        ready = desk.online && desk.member == false && consentChecked &&
+            ConsentInformation.shared.canRequestAds
     }
     func privacy() async {
-        guard let controller = account?.presenter else { return }
+        guard !changingPrivacy, !presenting, !loading, let controller = account?.presenter else { return }
+        changingPrivacy = true
+        defer { changingPrivacy = false }
         do { try await ConsentForm.presentPrivacyOptionsForm(from:controller) }
         catch { desk?.report(error) }
+        await refreshEligibility()
     }
     func queueInterstitial() {
         guard let desk, desk.member == false, available(3) != nil else { return }
@@ -78,6 +104,7 @@ import UIKit
             slot = kind
             if kind == 1 {
                 let item = try await AppOpenAd.load(with:id,request:Request())
+                responseID = item.responseInfo.responseIdentifier
                 let controller = try presenter()
                 try item.canPresent(from:controller)
                 ad = item
@@ -88,6 +115,7 @@ import UIKit
                 }
             } else if kind == 3 {
                 let item = try await InterstitialAd.load(with:id,request:Request())
+                responseID = item.responseInfo.responseIdentifier
                 let controller = try presenter()
                 try item.canPresent(from:controller)
                 ad = item
@@ -98,6 +126,7 @@ import UIKit
                 }
             } else {
                 let item = try await RewardedAd.load(with:id,request:Request())
+                responseID = item.responseInfo.responseIdentifier
                 let controller = try presenter()
                 try item.canPresent(from:controller)
                 let uuid = UUID().uuidString, day = desk.rewardDay
@@ -118,12 +147,19 @@ import UIKit
         } catch { if kind == 5 { desk.message("No reward is available right now.") } }
     }
     func adDidRecordImpression(_ ad: FullScreenPresentingAd) {
-        guard let desk, desk.online else { return }
-        UserDefaults.standard.set(Date().timeIntervalSince1970,forKey:desk.key+".lastAd.\(slot)")
-        if slot == 3 { desk.record.pendingAd = false; desk.changed() }
+        guard let desk, desk.online, (ad as AnyObject) === self.ad else { return }
+        let now = Date()
+        UserDefaults.standard.set(now.timeIntervalSince1970,forKey:desk.key+".lastAd.\(slot)")
+        var info: Map = ["format":slot == 1 ? "App open" : slot == 3 ? "Interstitial" : "Rewarded",
+                         "date":ISO8601DateFormatter().string(from:now)]
+        info["responseID"] = responseID
+        lastImpression = info
+        if slot == 3 { desk.record.pendingAd = false }
+        desk.changed()
     }
     private func release() {
         ad = nil
+        responseID = nil
         presenting = false
         completion?.resume()
         completion = nil

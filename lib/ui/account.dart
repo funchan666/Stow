@@ -169,6 +169,29 @@ class Account extends StatelessWidget {
             gap,
             group([reviewLine(c, d), transferLine(c, d)], indent: 38),
             gap,
+            if (d.online) ...[
+              group([
+                line(
+                  'Privacy & safety',
+                  'AccountTab',
+                  () => go(c, const PrivacySafety()),
+                  detail: 'Hidden shares and search history',
+                ),
+                line(
+                  'Report an ad',
+                  'Edit',
+                  () => adReport(c, d),
+                  detail: 'How ads are selected and how to report one',
+                ),
+                if (p['privacy'] == true)
+                  line(
+                    'Ad privacy options',
+                    'SheetMark',
+                    () => d.run(() => d.account('privacy')),
+                  ),
+              ], indent: 38),
+              gap,
+            ],
             group([
               line(
                 'Playback speed',
@@ -210,13 +233,44 @@ class Account extends StatelessWidget {
               ),
               if (state.info['SITE_URL'] != null)
                 line('Website', 'Links', () => go(c, const Policy('SITE_URL'))),
-              if (p['privacy'] == true)
-                line(
-                  'Privacy options',
-                  'AccountTab',
-                  () => d.run(() => d.account('privacy')),
-                ),
             ], indent: 38),
+            if (d.online && state.info['ACCOUNT_DELETION_URL'] != null) ...[
+              gap,
+              group([
+                line(
+                  'Delete account',
+                  'AccountTab',
+                  () async {
+                    final proceed = await panel<bool>(
+                      c,
+                      'Delete account',
+                      (ctx) => stackOf([
+                        Text(
+                          'Review what happens to your cloud files and shared links '
+                          'on the next page. You may need to sign in again.',
+                          style: body,
+                        ),
+                        Text(
+                          'Deleting your account does not cancel an App Store '
+                          'subscription. Manage it separately to stop renewal.',
+                          style: small,
+                        ),
+                        primary('Continue to deletion', () => Navigator.pop(ctx, true)),
+                        link('Manage subscriptions', () => Navigator.pop(ctx, false)),
+                      ]),
+                    );
+                    if (!c.mounted || !d.active || proceed == null) return;
+                    if (proceed) {
+                      await go(c, const Policy('ACCOUNT_DELETION_URL'));
+                    } else {
+                      await d.run(() => d.account('manage'));
+                    }
+                  },
+                  detail: 'Continue to the account deletion page.',
+                  danger: true,
+                ),
+              ]),
+            ],
             const SizedBox(height: 28),
             primary(d.online ? 'Sign out' : 'Back to sign in', () async {
               if (!d.online ||
@@ -277,6 +331,7 @@ class _PolicyState extends State<Policy> {
       'PRIVACY_URL': 'Privacy Policy',
       'TERMS_URL': 'Terms of Use',
       'SITE_URL': 'Website',
+      'ACCOUNT_DELETION_URL': 'Delete account',
     }[name];
     if (app(c).info[name] == null)
       return Screen(
@@ -291,7 +346,7 @@ class _PolicyState extends State<Policy> {
               ),
               Text(
                 name == 'PRIVACY_URL'
-                    ? 'Imported files stay on this device until you upload them. Online features send account details, searches and selected files to the test service. Use non-sensitive files only. The full privacy policy is not configured.'
+                    ? 'Online features send account details, searches, shared links and selected files to the test service. Google may use device and network information to deliver ads and prevent fraud. You can manage search history and hidden shares in Privacy & safety. Use non-sensitive files only. The full privacy policy is not configured.'
                     : 'This build is for testing. Only upload and share files you have permission to distribute. Test data may be removed. The public terms are not configured.',
                 style: body,
               ),

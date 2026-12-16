@@ -1,14 +1,14 @@
 # Stow · 浅丁香紫
 
-[六屏静态设计稿](../../Overview/Stow-Light.png) · [手机预览](../../Overview/Stow-Light-Mobile.png) · [睡狐图标](../../AppIcon/Lilac/Stow-Fox.png) · [Flutter 样式](../../../lib/ui/style.dart) · [生成提示词](Light/Prompts.md)
+[24 屏产品说明图](../../Overview/Product/Stow-Product-HD.png) · [手机预览](../../Overview/Product/Stow-Product-Mobile.jpg) · [睡狐图标](../../AppIcon/Lilac/Stow-Fox.png) · [Flutter 样式](../../../lib/ui/style.dart) · [生成提示词](Light/Prompts.md)
 
 [账户与订阅静态稿](../../Overview/Stow-Plus.png) · [手机预览](../../Overview/Stow-Plus-Mobile.png) · [订阅界面](../../../lib/ui/plus.dart) · [Plus 插画提示词](Light/PlusPrompts.md)
 
 账户页横幅整块可点，未订阅时显示 View plans，已有权益时显示 Manage plan。窄屏或大字号时，文字和插画上下排列。订阅页使用另一张透明睡狐插画，三个图标分别对应传输、免广告和保存到照片。预览仅展示查价中的布局，实际扣费金额与周期由 StoreKit 提供。
 
-静态稿展示登录、最近文件、文件位置、收藏、添加文件和分享管理。空账户不填充文件、链接、容量或传输进度。实际页面从当前账户读取数据。最近打开的文件优先显示本机照片或视频封面，缺少封面时使用睡狐横幅。只有收到真实分享链接才展示成功插画。
+[主页面](../../Overview/Product/02-Tabs.png)展示空账户。[上传](../../Overview/Product/03-Upload.png)、[分享](../../Overview/Product/04-Share.png)与[审阅](../../Overview/Product/05-Review.png)的操作示例使用 Stow 自有插画。应用运行时从当前账户读取数据，只有收到真实分享链接才展示成功插画。
 
-登录页已改用 [Apple 和 Google 官方控件](../../../ios/Runner/SignInButtons.swift)，旧静态稿首屏仅供插画与配色参考。两个控件上下排列，各高 48 点，间隔 12 点。Apple 白底描边，Google 浅色。两侧按 GoogleSignIn 9.2.0 的 4 点内边距对齐，按钮图标、标题和按压反馈由各自 SDK 提供。
+[登录页](../../Overview/Product/01-Start.png)使用 [Apple 和 Google 官方控件](../../../ios/Runner/SignInButtons.swift)。两个控件上下排列，各高 48 点，间隔 12 点。Apple 白底描边，Google 浅色。两侧按 GoogleSignIn 9.2.0 的 4 点内边距对齐，按钮图标、标题和按压反馈由各自 SDK 提供。
 
 ## 色彩与排版
 
@@ -52,5 +52,3 @@
 | [Types](Light/Types.png) | [PaperSound](../../../assets/prints/PaperSound.png) | 音频 | `296x367+493+501` |
 | [Types](Light/Types.png) | [PaperPDF](../../../assets/prints/PaperPDF.png) | PDF | `296x367+888+501` |
 | [Types](Light/Types.png) | [PaperArchive](../../../assets/prints/PaperArchive.png) | 压缩包 | `296x367+1283+501` |
-
-[早期 D 方案](../../Overview/Style-Studies/D-Lilac.jpg)、[旧空态](Empty.png)和[旧文件图标](Types.png)保留作设计对照。

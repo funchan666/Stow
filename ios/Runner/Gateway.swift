@@ -13,6 +13,7 @@ enum Setup {
     static let host = value("API_HOST")
     static let package = value("BUSINESS_PACKAGE")
     static let tenant = value("TENANT")
+    static let policyKeys = ["TERMS_URL","PRIVACY_URL","SITE_URL","ACCOUNT_DELETION_URL"]
     static let namespace = "Stow." + digest([host, package, tenant].joined(separator: "|"))
 }
 

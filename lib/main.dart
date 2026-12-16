@@ -16,6 +16,7 @@ part 'ui/incoming.dart';
 part 'ui/sharing.dart';
 part 'ui/transfers.dart';
 part 'ui/account.dart';
+part 'ui/safety.dart';
 part 'ui/plus.dart';
 part 'ui/preview.dart';
 
@@ -142,11 +143,11 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> leave() async {
+  Future<void> leave({bool clearActivity = false}) async {
     final old = desk;
     if (old == null) return;
     await old.run(() async {
-      final value = await old.api.call('leave');
+      final value = await old.api.call('leave', {'clearActivity': clearActivity});
       if (identical(old, desk)) adopt(mapOf(value));
     });
   }
@@ -191,6 +192,10 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       return;
     final link = pending!;
     pending = null;
+    if (d.safety.hidesCode(link)) {
+      message('This share is hidden. Manage it in Privacy & safety.');
+      return;
+    }
     if (routes.top == 'incoming/$link') return;
     navigation.currentState!.pushAndRemoveUntil(
       route(Incoming(link), 'incoming/$link'),
@@ -248,7 +253,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
                 'plus',
                 'View Plus plans',
                 'Plus',
-                detail: '10 TB, faster transfers and no ads.',
+                detail: _plusSummary,
               ),
               const Choice('ad', 'Continue with an ad', 'Back'),
             ]);
