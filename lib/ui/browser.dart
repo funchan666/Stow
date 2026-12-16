@@ -204,12 +204,8 @@ Future<void> itemMenu(BuildContext context, Desk d, Entry e) async {
         const Choice('upload', 'Upload to My drive', 'Upload'),
       if (e.device && !e.local!.endsWith('.m3u8'))
         const Choice('export', 'Export a copy', 'Upload'),
-      if (e.offline && e.video && !e.local!.endsWith('.m3u8') && d.online)
-        Choice(
-          'photos',
-          d.member == true ? 'Save to Photos' : 'Save to Photos with Plus',
-          'PaperPhoto',
-        ),
+      if (d.canSaveToPhotos(e))
+        const Choice('photos', 'Save to Photos', 'PaperPhoto'),
       Choice(
         'delete',
         e.offline ? 'Remove offline copy' : 'Delete',
@@ -261,20 +257,7 @@ Future<void> itemMenu(BuildContext context, Desk d, Entry e) async {
       case 'export':
         await d.api.call('share', {'local': e.local});
       case 'photos':
-        await d.account('refresh');
-        if (d.member != true) {
-          if (context.mounted) await go(context, const PlusPage(), 'plus');
-          return;
-        }
-        await d.reload();
-        d.granted(
-          d.inventory.values
-                  .where((file) => 'offline:' + file.id == e.id)
-                  .firstOrNull ??
-              (throw Issue.refresh),
-        );
-        await d.api.call('photos', {'local': e.local});
-        d.message('Saved to Photos');
+        await d.saveToPhotos(e);
       case 'delete':
         await deleteItem(context, d, e);
     }

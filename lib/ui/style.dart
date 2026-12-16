@@ -1,19 +1,20 @@
 part of '../main.dart';
 
 // Keep the canvas in sync with the launch storyboard and native media view.
-const page = Color(0xfff7f6fe),
+const page = Color(0xfff4f9ff),
     paper = Color(0xffffffff),
-    ink = Color(0xff322946),
-    muted = Color(0xff6b637f),
-    accent = Color(0xff654b9d),
-    actionFill = Color(0xffd4c5fb),
-    actionInk = Color(0xff40296d),
-    selectionTint = Color(0xffece6ff),
-    well = Color(0xffefedf9),
-    indicator = Color(0xff866dc2),
+    ink = Color(0xff192f49),
+    muted = Color(0xff506780),
+    accent = Color(0xff145da6),
+    primaryBlue = Color(0xff216abc),
+    actionFill = Color(0xffbedfff),
+    actionInk = Color(0xff103f70),
+    selectionTint = Color(0xffe0efff),
+    well = Color(0xffeaf2fa),
+    indicator = Color(0xff397bc1),
     dangerTint = Color(0xffffe8e9),
     risk = Color(0xffa22940),
-    rule = Color(0xffe9e6f3);
+    rule = Color(0xffdce8f4);
 const panelRadius = 24.0;
 const landscapeRatio = 1808 / 870;
 const roundedFamily = 'SF Pro Rounded';
@@ -246,14 +247,14 @@ Widget primary(
       ? dangerTint
       : secondary
       ? selectionTint
-      : actionFill;
+      : primaryBlue;
   final color = tap == null
       ? muted
       : danger
       ? risk
       : secondary
       ? accent
-      : actionInk;
+      : paper;
   final title = Text(
     label,
     textAlign: TextAlign.center,

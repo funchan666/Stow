@@ -97,10 +97,17 @@ void main() {
     expect(desk.saved, isEmpty);
   });
 
-  test('History is opt-in and ignores the Paste shortcut and links', () async {
+  test('Search history defaults on and respects an explicit opt-out', () async {
+    desk.record['searches'] = ['earlier'];
+    expect(desk.rememberSearches, isTrue);
     await desk.rememberSearch('draft', pasted: false);
-    expect(desk.saved, isEmpty);
-    await desk.patch({'rememberSearches': true});
+    expect(desk.strings('searches'), ['draft', 'earlier']);
+    await desk.patch({'rememberSearches': false, 'searches': <String>[]});
+    await desk.rememberSearch('private', pasted: false);
+    expect(desk.strings('searches'), isEmpty);
+  });
+
+  test('History ignores the Paste shortcut and links', () async {
     await desk.rememberSearch('secret', pasted: true);
     await desk.rememberSearch('drive.invalid/secret', pasted: false);
     await desk.rememberSearch(' draft ', pasted: false);

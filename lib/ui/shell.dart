@@ -332,13 +332,13 @@ class Dock extends StatelessWidget {
                                 height: 46,
                                 alignment: Alignment.center,
                                 decoration: surface(
-                                  d.picking ? well : actionFill,
+                                  d.picking ? well : primaryBlue,
                                   23,
                                 ),
                                 child: glyph(
                                   'Plus',
                                   21,
-                                  d.picking ? muted : actionInk,
+                                  d.picking ? muted : paper,
                                 ),
                               ),
                               label: d.online

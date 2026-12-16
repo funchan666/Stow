@@ -34,6 +34,7 @@ private struct ReceiptBinding: Codable {
     private weak var desk: Session?
     private var observer: Task<Void,Never>?
     private var storeUpdates: Task<Void,Never>?
+    private var restoreRetry: Task<Void,Never>?
     private var delivery = Set<UInt64>()
     private var priceID = UUID()
     private var storefront: String?
@@ -45,11 +46,14 @@ private struct ReceiptBinding: Codable {
     var status: String? { didSet { desk?.changed() } }
     var pricing: String?
     init(_ desk: Session) { self.desk = desk }
-    func stop() { observer?.cancel(); storeUpdates?.cancel() }
+    func stop() {
+        observer?.cancel()
+        storeUpdates?.cancel()
+        restoreRetry?.cancel()
+    }
     func observe() {
         guard observer == nil else { return }
         observer = Task { [weak self] in
-            await self?.recover()
             for await update in Transaction.updates {
                 if Task.isCancelled { break }
                 if case .verified(let tx) = update { await self?.deliver(tx) }
@@ -97,11 +101,12 @@ private struct ReceiptBinding: Codable {
     }
     func buy(_ plan: Plan) async {
         guard let desk, desk.online, !busy, !loading, let quoted = products[plan.id] else { return }
+        restoreRetry?.cancel()
         busy = true
         status = nil
         defer { busy = false }
         do {
-            await recover()
+            await collectTransactions()
             for await result in Transaction.unfinished {
                 if case .verified(let tx) = result, tx.productID == plan.id {
                     throw Issue("A purchase is pending. Restore purchases to check it.")
@@ -158,55 +163,111 @@ private struct ReceiptBinding: Codable {
             throw Issue("The store transaction has not been confirmed.")
         }
     }
-    private func deliver(_ tx: Transaction) async {
-        guard let desk, desk.online, tx.revocationDate == nil, tx.environment == .sandbox,
-              let token = tx.appAccountToken, delivery.insert(tx.id).inserted else { return }
-        defer { delivery.remove(tx.id) }
-        let key = "order." + token.uuidString
-        let binding: ReceiptBinding? = Vault.get(key) ?? Vault.get("sync."+key,sync:true)
-        guard let binding, binding.owner == desk.key, binding.product == tx.productID, binding.uuid == token else {
-            status = "Waiting for the original account and order."
-            return
+    // Retry only while an order binding or the server's entitlement may still arrive.
+    @discardableResult private func deliver(_ tx: Transaction, current: Bool = false) async -> Bool {
+        guard let desk, desk.online, !Task.isCancelled, tx.environment == .sandbox,
+              Plan.all.contains(where: { $0.id == tx.productID }) else { return false }
+        if tx.revocationDate != nil || tx.isUpgraded {
+            await desk.updateProfile()
+            return false
         }
         let flag = desk.key + ".tx." + String(tx.id)
+        if current && UserDefaults.standard.bool(forKey:flag) { return true }
+        guard delivery.insert(tx.id).inserted else { return true }
+        defer { delivery.remove(tx.id) }
+        guard let token = tx.appAccountToken else {
+            status = "The App Store purchase has no Stow order reference. Contact support before buying again."
+            return false
+        }
+        let key = "order." + token.uuidString
+        let binding: ReceiptBinding? = Vault.get(key) ?? Vault.get("sync."+key,sync:true)
+        guard let binding else {
+            status = "Waiting for the original Stow order to sync. You don’t need to buy again."
+            return true
+        }
+        guard binding.owner == desk.key else {
+            status = "Sign in to the Stow account used for this purchase, then restore again."
+            return false
+        }
+        guard binding.sandbox, binding.product == tx.productID, binding.uuid == token else {
+            status = "The subscription doesn’t match this order. Contact support before buying again."
+            return false
+        }
         do {
             if !UserDefaults.standard.bool(forKey:flag) {
                 try await send(binding,tx:tx,status:"purchased")
+                guard desk.online else { return false }
                 UserDefaults.standard.set(true,forKey:flag)
             }
-            await tx.finish()
+            if !current { await tx.finish() }
+            guard desk.online else { return false }
             await desk.updateProfile()
             status = desk.member == true ? "Plus is active." : "Purchase confirmed. Syncing access."
-        } catch { status = "Payment received. Restore to retry verification." }
+            return desk.member != true
+        } catch {
+            status = "Payment received. Restore to retry verification."
+            return false
+        }
+    }
+    @discardableResult private func collectTransactions(includeCurrent: Bool = false) async -> Bool {
+        var seen = Set<UInt64>()
+        var waiting = false
+        for await result in Transaction.unfinished {
+            guard !Task.isCancelled, desk?.online == true else { return false }
+            if case .verified(let tx) = result, seen.insert(tx.id).inserted {
+                if await deliver(tx) { waiting = true }
+            }
+        }
+        if includeCurrent {
+            for await result in Transaction.currentEntitlements {
+                guard !Task.isCancelled, desk?.online == true else { return false }
+                guard case .verified(let tx) = result else {
+                    status = "Apple could not verify a purchase. Try restoring again later."
+                    continue
+                }
+                if seen.insert(tx.id).inserted, await deliver(tx,current:true) { waiting = true }
+            }
+        }
+        return waiting
     }
     func recover() async {
-        guard let desk, desk.online else { return }
-        for await result in Transaction.unfinished {
-            if case .verified(let tx) = result { await deliver(tx) }
+        guard let desk, desk.online, !busy else { return }
+        await collectTransactions()
+    }
+    private func checkRestoredAccess() async -> Bool {
+        guard let desk, desk.online else { return false }
+        let waiting = await collectTransactions(includeCurrent:true)
+        guard desk.online, !Task.isCancelled else { return false }
+        // The server can already know this account even without a local order.
+        await desk.updateProfile()
+        guard desk.online, !Task.isCancelled else { return false }
+        if desk.member == true {
+            status = "Plus is active."
+            return false
         }
+        if desk.member == nil { status = "Could not check your Stow account. Try restoring again." }
+        else if status == "Checking purchases…" {
+            status = waiting ? "Checking the subscription with Stow…" : "No confirmed subscription for this account."
+        }
+        return waiting
     }
     func restore() async {
         guard let desk, desk.online, !busy else { return }
+        restoreRetry?.cancel()
         busy = true
         status = "Checking purchases…"
         defer { busy = false }
-        do {
-            await recover()
-            try await AppStore.sync()
-            for await result in Transaction.currentEntitlements {
-                if case .verified(let tx) = result { await deliver(tx) }
+        do { try await AppStore.sync() }
+        catch { status = "App Store sync didn’t finish. You can try restoring again." }
+        let waiting = await checkRestoredAccess()
+        await refreshPlans()
+        guard waiting, desk.online else { return }
+        restoreRetry = Task { [weak self] in
+            for wait in [2,6,15] {
+                do { try await Task.sleep(for:.seconds(wait)) } catch { return }
+                guard let self, !self.busy, await self.checkRestoredAccess() else { return }
             }
-            await desk.updateProfile()
-            await refreshPlans()
-            if desk.member == true { status = "Plus is active." }
-            else if status == "Checking purchases…" { status = "No confirmed subscription for this account." }
-            Task { [weak self] in
-                for wait in [2,6,15] {
-                    try? await Task.sleep(for:.seconds(wait))
-                    guard let self, self.desk?.online == true else { return }
-                    await self.recover()
-                }
-            }
-        } catch { status = "Restore did not finish. Try again." }
+            self?.status = "The purchase is still unconfirmed. Try restoring later with the original Stow account."
+        }
     }
 }

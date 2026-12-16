@@ -8,6 +8,7 @@ struct Record: Codable {
     var rememberSearches: Bool?
     var progress: [String:Double] = [:]
     var proof: [String:Proof] = [:]
+    var reviewBatch: [String]?
     var rewardDay = ""
     var rewards: [String] = []
     var welcome = false
@@ -97,7 +98,20 @@ struct Limits {
         record = UserDefaults.standard.data(forKey:scope).flatMap { try? JSONDecoder().decode(Record.self,from:$0) } ?? Record()
     }
     func report(_ error: Error) { message((error as? Issue)?.description ?? "Please try again.") }
+    func clearActivity() {
+        var cleaned = record
+        cleaned.searches.removeAll()
+        cleaned.progress.removeAll()
+        cleaned.recents.removeAll()
+        cleaned.lastOpened = nil
+        cleaned.reviewBatch = nil
+        record = cleaned
+    }
     func stop() {
+        profileVersion += 1
+        remote = [:]
+        membership = nil
+        newUser = nil
         download?.cancel()
         api.close()
         billing.stop()
@@ -142,20 +156,22 @@ struct Limits {
         let extra = record.rewardDay == rewardDay ? record.rewards.count : 0
         return try? sumBytes([base] + Array(repeating:limits.reward,count:extra))
     }
-    func exportProof(decision: String?) throws -> URL {
+    func exportProof(decision: String?, batch: Bool = false) throws -> URL {
         if let decision, !["Keep","Revise","Hold"].contains(decision) { throw Issue.invalid }
         func csv(_ text: String) -> String {
             let safe = "=+-@\t\r".contains(text.first ?? " ") ? "'" + text : text
             return "\"" + safe.replacingOccurrences(of:"\"",with:"\"\"") + "\""
         }
-        let rows = record.proof.values
-            .filter { decision == nil || $0.decision == decision }
-            .sorted { $0.title < $1.title }
+        let reviews = batch
+            ? (record.reviewBatch ?? []).compactMap { record.proof[$0] }
+            : record.proof.values.sorted { $0.title < $1.title }
+        let rows = reviews.filter { decision == nil || $0.decision == decision }
             .map { [$0.title,$0.decision,$0.comment].map(csv).joined(separator:",") }
         guard !rows.isEmpty else { throw Issue("No matching reviews to export.") }
         let directory = URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
-        let url = directory.appending(path:"Stow-\(decision ?? "review").csv")
+        let name = batch ? "batch" : decision ?? "review"
+        let url = directory.appending(path:"Stow-\(name).csv")
         let data = Data(("File,Decision,Notes\r\n" + rows.joined(separator:"\r\n")).utf8)
         do {
             try data.write(to:url,options:[.atomic,.completeFileProtection])
@@ -255,7 +271,7 @@ extension Session {
         if let patch = args["record"] as? Map {
             // Keep reward and ad state owned by the native consent callback.
             var fields = try JSONSerialization.jsonObject(with:JSONEncoder().encode(record)) as? Map ?? [:]
-            for name in ["recents","lastOpened","proof","progress","searches","rememberSearches",
+            for name in ["recents","lastOpened","proof","reviewBatch","progress","searches","rememberSearches",
                          "tutorial","videoTutorial","loop","speed","pendingSaves","remindDay","welcome"] {
                 if let value = patch[name] { fields[name] = value }
             }

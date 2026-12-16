@@ -103,13 +103,13 @@ extension Session {
         return result
     }
     func saveVideo(_ name: String) async throws {
-        guard member == true, name.hasPrefix("Offline/"), !name.hasSuffix(".m3u8") else { throw Issue.access }
+        guard name.hasPrefix("Local/") || (online && name.hasPrefix("Offline/")),
+              !name.lowercased().hasSuffix(".m3u8") else { throw Issue.access }
         let file = try localFile(name)
         guard UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(file.path) else { throw Issue("This video cannot be exported to Photos.") }
         let auth = await PHPhotoLibrary.requestAuthorization(for:.addOnly)
         guard auth == .authorized || auth == .limited else { throw Issue("Allow access to add videos in Settings.") }
         try api.check()
-        guard member == true else { throw Issue.access }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL:file)
         }

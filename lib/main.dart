@@ -49,6 +49,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   late _Routes routes;
   bool boot = true, busy = false;
   Desk? prompting;
+  Desk? deleting;
   String? notice, pending, toast;
   Timer? timer;
   @override
@@ -145,11 +146,51 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
 
   Future<void> leave({bool clearActivity = false}) async {
     final old = desk;
-    if (old == null) return;
+    if (old == null || deleting == old) return;
     await old.run(() async {
       final value = await old.api.call('leave', {'clearActivity': clearActivity});
       if (identical(old, desk)) adopt(mapOf(value));
     });
+  }
+
+  Future<void> deleteAccount(Desk current) async {
+    if (desk != current || !current.online || !current.active || deleting != null) {
+      throw Issue.cancelled;
+    }
+    deleting = current;
+    try {
+      final result = mapOf(await current.api.call('deleteAccount'));
+      if (!mounted || desk != current) return;
+      if (result['profile'] != null || result['retry'] != false) {
+        throw Issue.invalid;
+      }
+      final apple = current.profile['provider'] == 'apple';
+      adopt(result);
+      if (apple) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final c = navigation.currentState?.overlay?.context;
+          if (!mounted || desk != null || c == null || !c.mounted) return;
+          panel<void>(
+            c,
+            'Stow account deleted',
+            (ctx) => stackOf([
+              Text(
+                'You’re signed out. To remove the Apple connection too, '
+                'open Settings, tap your name, then Sign in with Apple. '
+                'If Stow is listed, select it and tap Delete.',
+                style: body,
+              ),
+              primary('Done', () => Navigator.pop(ctx)),
+            ]),
+          );
+        });
+      } else {
+        message('Your Stow account was deleted.');
+      }
+    } finally {
+      deleting = null;
+      if (mounted && desk == current) dispatch();
+    }
   }
 
   void adopt(Json value) {
@@ -185,6 +226,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   void dispatch() {
     final d = desk;
     if (d == null ||
+        d == deleting ||
         !d.online ||
         !d.workspaceReady ||
         pending == null ||
@@ -283,7 +325,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         fontFamily: roundedFamily,
         fontFamilyFallback: typeFallbacks,
         colorScheme: const ColorScheme.light(
-          primary: accent,
+          primary: primaryBlue,
           onPrimary: paper,
           secondary: accent,
           primaryContainer: actionFill,

@@ -99,8 +99,6 @@
 		<string>$(TERMS_URL)</string>
 		<key>SITE_URL</key>
 		<string>$(SITE_URL)</string>
-		<key>ACCOUNT_DELETION_URL</key>
-		<string>$(ACCOUNT_DELETION_URL)</string>
 		<key>UPLOAD_BYTES_PER_SECOND</key>
 		<string>$(UPLOAD_BYTES_PER_SECOND)</string>
 		<key>UPLOAD_MAX_BYTES</key>

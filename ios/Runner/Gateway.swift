@@ -13,7 +13,7 @@ enum Setup {
     static let host = value("API_HOST")
     static let package = value("BUSINESS_PACKAGE")
     static let tenant = value("TENANT")
-    static let policyKeys = ["TERMS_URL","PRIVACY_URL","SITE_URL","ACCOUNT_DELETION_URL"]
+    static let policyKeys = ["TERMS_URL","PRIVACY_URL","SITE_URL"]
     static let namespace = "Stow." + digest([host, package, tenant].joined(separator: "|"))
 }
 
@@ -23,6 +23,7 @@ struct Issue: LocalizedError {
     init(_ text: String, denied: Bool = false) { self.description = text; self.denied = denied }
     var errorDescription: String? { description }
     static let invalid = Issue("The server returned incomplete data. Try again.")
+    static let deletionUnconfirmed = Issue("Stow could not confirm account deletion. Check your account before trying again.")
     static let access = Issue("Sign in to use your drive.")
     static let locked = Issue("File locked. Free up space or upgrade to open it.")
     static let space = Issue("Not enough cloud space. Free up space and try again.")
@@ -106,7 +107,10 @@ enum Vault {
         guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
-    static func clear(_ key: String) { SecItemDelete(query(key, sync: false) as CFDictionary) }
+    @discardableResult static func clear(_ key: String) -> Bool {
+        let result = SecItemDelete(query(key, sync: false) as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
+    }
 }
 
 struct Credential: Codable {
@@ -126,6 +130,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 }
 
 @MainActor final class Gateway {
+    static let logOffRoute = "auth/log-off"
     private(set) var identity: Credential?
     private(set) var active = true
     let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
@@ -133,7 +138,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     var account: String { identity?.user ?? "" }
 
     init(_ identity: Credential? = nil) { self.identity = identity }
-    func close() { active = false; session.invalidateAndCancel() }
+    func close() {
+        active = false
+        identity = nil
+        session.invalidateAndCancel()
+    }
     func check() throws {
         try Task.checkCancellation()
         guard active else { throw CancellationError() }
@@ -160,8 +169,10 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         if let token = identity?.token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         return req
     }
-    func unpack(_ data: Data, _ response: URLResponse, apple: Bool = false) throws -> Any {
-        try check()
+    func unpack(_ data: Data, _ response: URLResponse, route: String) throws -> Any {
+        // A successful log-off invalidates the credential used to send the request.
+        guard active else { throw CancellationError() }
+        if route != Self.logOffRoute { try check() }
         guard let http = response as? HTTPURLResponse else { throw Issue.invalid }
         let env = (try? JSONSerialization.jsonObject(with: data)) as? Map
         let code = number(env?["code"])
@@ -169,23 +180,51 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             if identity != nil && (http.statusCode == 401 || code == 401) { onExpired?() }
             throw Issue("This account is not authorized for that action.", denied: true)
         }
+        if route == Self.logOffRoute {
+            guard (200...299).contains(http.statusCode),
+                  env?["code"] is NSNumber, code == 0,
+                  let confirmed = env?["data"] as? NSNumber,
+                  CFGetTypeID(confirmed) == CFBooleanGetTypeID(), confirmed.boolValue else {
+                throw Issue.deletionUnconfirmed
+            }
+            return true
+        }
+        let apple = route == "auth/apple-login" || route == "/app-api/member/auth/refresh-token"
         guard (200...299).contains(http.statusCode), code == 0 || (apple && code == 200) else {
             if code == 409 || http.statusCode == 409 { throw Issue("This folder is still syncing. Try again shortly.") }
             throw Issue("Request failed (\(code.map(String.init) ?? String(http.statusCode))). Try again.")
         }
         return env?["data"] ?? NSNull()
     }
+    // Batch requests can contain dictionaries inside lists. Keep field values intact.
+    static func requestFields(_ value: Any) -> Any {
+        if let fields = value as? Map {
+            return fields.filter { $0.key != "input" }.mapValues(requestFields)
+        }
+        if let items = value as? [Any] { return items.map(requestFields) }
+        return value
+    }
     func call(_ route: String, _ method: String = "GET", _ query: [String:String] = [:], body: Any? = nil) async throws -> Any {
         var req = try request(route, method: method, query: query)
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let clean: Any
-            if let map = body as? Map { clean = map.filter { $0.key != "input" } }
-            else { clean = body }
-            req.httpBody = try JSONSerialization.data(withJSONObject: clean)
+            req.httpBody = try JSONSerialization.data(withJSONObject: Self.requestFields(body))
         }
         let (data, response) = try await session.data(for: req)
-        return try unpack(data, response, apple: route == "auth/apple-login" || route == "/app-api/member/auth/refresh-token")
+        return try unpack(data, response, route:route)
+    }
+    func logOffRequest() throws -> URLRequest {
+        guard identity != nil else { throw Issue.access }
+        return try request(Self.logOffRoute,method:"POST")
+    }
+    func logOff() async throws {
+        let request = try logOffRequest()
+        do {
+            let (data, response) = try await session.data(for:request)
+            _ = try unpack(data,response,route:Self.logOffRoute)
+        } catch is URLError {
+            throw Issue.deletionUnconfirmed
+        }
     }
     func profile() async throws -> Map {
         guard let info = try await call("user/get","GET",["userId":account]) as? Map else { throw Issue.invalid }

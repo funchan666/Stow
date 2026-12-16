@@ -8,6 +8,9 @@ import GoogleSignIn
     var boot = true
     var notice: String?
     var canRestore = false
+    private(set) var deletingAccount = false
+    private var expiredDuringDeletion = false
+    private let pendingClearKey = Setup.namespace + ".sessionClearPending"
     var pending: String?
     weak var window: UIWindow?
     private var attempt = UUID()
@@ -34,18 +37,50 @@ import GoogleSignIn
         self.pending = nil
         onLink(pending)
     }
+    private func clearCredential() {
+        // If Keychain is unavailable, never use the old token for silent login.
+        let defaults = UserDefaults.standard
+        defaults.set(true,forKey:pendingClearKey)
+        if Vault.clear("session") { defaults.removeObject(forKey:pendingClearKey) }
+    }
     func signOut() {
         attempt = UUID()
         desk?.stop()
         desk = nil
         GIDSignIn.sharedInstance.signOut()
-        Vault.clear("session")
+        clearCredential()
         pending = nil
         explicit = false
         canRestore = false
         busy = false
         boot = false
         notice = nil
+    }
+    func deleteAccount(_ current: Session) async throws {
+        guard desk === current, current.online else { throw Issue.access }
+        guard !deletingAccount, !busy, !current.billing.busy, !current.ads.presenting else {
+            throw Issue("Finish the current action before deleting your account.")
+        }
+        deletingAccount = true
+        expiredDuringDeletion = false
+        defer {
+            deletingAccount = false
+            if expiredDuringDeletion { expire(current) }
+            expiredDuringDeletion = false
+        }
+        try await current.api.logOff()
+        guard desk === current else { throw CancellationError() }
+        current.clearActivity()
+        signOut()
+    }
+    private func expire(_ current: Session) {
+        guard desk === current else { return }
+        // Another in-flight request may get a 401 before the deletion response arrives.
+        if deletingAccount { expiredDuringDeletion = true; return }
+        current.stop()
+        desk = nil
+        notice = "Session expired. Reconnect to continue."
+        onChange()
     }
     func offline() {
         let previous: Credential? = canRestore ? Vault.get("session") : nil
@@ -58,7 +93,7 @@ import GoogleSignIn
     func revokeIfNeeded() async {
         guard let current = desk, let id = current.api.identity?.apple else { return }
         let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
-        if desk === current && (state == .revoked || state == .notFound) { signOut(); onChange() }
+        if desk === current && !deletingAccount && (state == .revoked || state == .notFound) { signOut(); onChange() }
     }
     private func run(_ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
         guard !busy else { return }
@@ -71,15 +106,12 @@ import GoogleSignIn
             let (account, response) = try await task()
             guard key == attempt else { return }
             try Vault.save(account,as:"session")
+            UserDefaults.standard.removeObject(forKey:pendingClearKey)
             canRestore = true
             let fresh = registrationFlag(response)
             let current = Session(credential:account,owner:account.user,newUser:fresh)
             current.api.onExpired = { [weak self, weak current] in
-                guard let self, let current, self.desk === current else { return }
-                current.stop()
-                self.desk = nil
-                self.notice = "Session expired. Reconnect to continue."
-                self.onChange()
+                if let current { self?.expire(current) }
             }
             desk = current
             if !explicit { pending = shortCode(response["shortLink"] ?? response["shortlink"]) }
@@ -87,7 +119,7 @@ import GoogleSignIn
         } catch {
             guard key == attempt else { return }
             if (error as? Issue)?.denied == true && canRestore {
-                Vault.clear("session")
+                clearCredential()
                 canRestore = false
             }
             if (error as NSError).code != ASAuthorizationError.canceled.rawValue && (error as NSError).code != -5 {
@@ -140,6 +172,11 @@ import GoogleSignIn
     }
     func restore() async {
         guard desk == nil, !busy else { return }
+        if UserDefaults.standard.bool(forKey:pendingClearKey) {
+            clearCredential()
+            boot = false
+            return
+        }
         guard let old: Credential = Vault.get("session") else { boot = false; return }
         boot = true
         canRestore = true

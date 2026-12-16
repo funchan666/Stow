@@ -76,7 +76,7 @@ class _PlusEntry extends StatelessWidget {
                       Container(
                         width: box.maxWidth * .54,
                         constraints: BoxConstraints(
-                          minHeight: math.min(196.0, box.maxWidth * 809 / 1942),
+                          minHeight: math.min(196.0, box.maxWidth * 809 / 1944),
                         ),
                         alignment: AlignmentDirectional.centerStart,
                         padding: EdgeInsetsDirectional.only(
@@ -103,11 +103,6 @@ const _perks = [
     'Upload and download without the free plan’s speed limit.',
   ),
   ('PlusQuiet', 'No ads', 'Browse and save without interruptions.'),
-  (
-    'PlusPhotos',
-    'Save to Photos',
-    'Export eligible offline videos to your photo library.',
-  ),
 ];
 
 Widget _benefits({bool full = false, bool includeSpace = false}) => stackOf([

@@ -88,13 +88,12 @@ import StoreKit
             return vc
         }
         switch method {
+        case "deleteAccount":
+            try await account.deleteAccount(desk)
+            return accountState()
         case "leave":
-            if args["clearActivity"] as? Bool == true {
-                desk.record.searches.removeAll()
-                desk.record.progress.removeAll()
-                desk.record.recents.removeAll()
-                desk.record.lastOpened = nil
-            }
+            guard !account.deletingAccount else { throw Issue("Account deletion is in progress.") }
+            if args["clearActivity"] as? Bool == true { desk.clearActivity() }
             if desk.online { account.signOut() } else { account.leaveDevice() }
             return accountState()
         case "pause": media?.pause(tag:str(args["tag"])); return nil
@@ -106,6 +105,9 @@ import StoreKit
             desk.covered = args["covered"] as? Bool == true
             return nil
         case "local": return try await desk.listLocal()
+        case "photos":
+            try await desk.saveVideo(str(args["local"]) ?? "")
+            return nil
         case "pick":
             let urls = try await files.choose(from:present())
             try desk.api.check()
@@ -117,7 +119,7 @@ import StoreKit
             return nil
         case "export":
             let host = try present()
-            let csv = try desk.exportProof(decision:str(args["decision"]))
+            let csv = try desk.exportProof(decision:str(args["decision"]),batch:args["batch"] as? Bool == true)
             files.share(csv,from:host) {
                 try? FileManager.default.removeItem(at:csv.deletingLastPathComponent())
             }
@@ -134,7 +136,8 @@ import StoreKit
         switch method {
         case "request":
             guard let route = args["route"] as? String, let verb = args["method"] as? String,
-                  ["GET","POST","DELETE"].contains(verb), !route.hasPrefix("/"), !route.contains("..")
+                  ["GET","POST","DELETE"].contains(verb), !route.hasPrefix("/"), !route.contains(".."),
+                  route != Gateway.logOffRoute
             else { throw Issue.invalid }
             let query = args["query"] as? [String:String] ?? [:]
             if route.hasPrefix("s3/multipart/") {
@@ -150,8 +153,10 @@ import StoreKit
         case "cancel":
             if desk.downloadID?.uuidString == str(args["job"]) { desk.download?.cancel() }
             return nil
-        case "photos": try await desk.saveVideo(str(args["local"]) ?? ""); return nil
-        case "start": desk.billing.observe(); await desk.updateProfile()
+        case "start":
+            desk.billing.observe()
+            await desk.billing.recover()
+            await desk.updateProfile()
         case "refresh": await desk.updateProfile()
         case "consent":
             await desk.ads.prepare()

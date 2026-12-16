@@ -143,7 +143,7 @@ class Desk extends ChangeNotifier {
   }
 
   List<String> strings(String key) => List<String>.from(record[key] ?? []);
-  bool get rememberSearches => record['rememberSearches'] == true;
+  bool get rememberSearches => record['rememberSearches'] != false;
 
   Future<void> rememberSearch(String query, {required bool pasted}) async {
     if (!rememberSearches ||
@@ -161,6 +161,22 @@ class Desk extends ChangeNotifier {
   Json get proofs => fields(record['proof']);
   Json proof(String id) => fields(record['proof']?[id]);
 
+  bool canReview(Entry file) =>
+      !file.folder &&
+      !isLocked(file) &&
+      (file.local != null ||
+          (verified && storage.available != null && inventory.containsKey(file.node)));
+
+  List<String> get batchIds => strings('reviewBatch');
+
+  // Share the same per-file decisions with Reviews. Only the selection is saved.
+  ReviewBatch get reviewBatch {
+    final ids = batchIds;
+    final entries = {for (final file in all) file.id: file};
+    final files = ids.map((id) => entries[id]).whereType<Entry>().where(canReview).toList();
+    return ReviewBatch(ids, files, proofs);
+  }
+
   ({int reviewed, int total, int? next}) reviewProgress(
     List<Entry> files,
     int current,
@@ -172,14 +188,7 @@ class Desk extends ChangeNotifier {
     for (var offset = 0; offset < files.length; offset++) {
       final i = (current + offset) % files.length;
       final file = files[i];
-      if (file.folder || isLocked(file)) continue;
-      // Preview resolves saved shares to drive nodes before opening.
-      if (file.local == null &&
-          (!verified ||
-              storage.available == null ||
-              !inventory.containsKey(file.node))) {
-        continue;
-      }
+      if (!canReview(file)) continue;
       if (!seen.add(file.id)) continue;
       if (saved.containsKey(file.id)) {
         reviewed++;
@@ -382,6 +391,28 @@ class Desk extends ChangeNotifier {
   }
 
   Entry resolve(Entry e) => inventory[e.node] ?? e;
+
+  bool canSaveToPhotos(Entry e) =>
+      (e.device || (e.offline && online)) &&
+      e.video &&
+      !e.local!.toLowerCase().endsWith('.m3u8');
+
+  Future<void> saveToPhotos(Entry e) async {
+    if (!canSaveToPhotos(e)) throw Issue.invalid;
+    if (e.offline) {
+      // Offline copies retain the access rules of their original drive node.
+      await account('refresh');
+      await reload();
+      final source = inventory.values
+          .where((file) => 'offline:' + file.id == e.id)
+          .firstOrNull;
+      if (source == null) throw Issue.refresh;
+      granted(source);
+    }
+    await api.call('photos', {'local': e.local});
+    message('Saved to Photos');
+  }
+
   String? videoCover(Entry item) {
     if (!online || item.device) return null;
     final id = item.offline && item.id.startsWith('offline:cloud:')
@@ -508,6 +539,7 @@ class Desk extends ChangeNotifier {
         'recents': strings('recents')..remove(e.id),
         if (record['lastOpened'] == e.starKey) 'lastOpened': null,
         'proof': proofs..remove(e.id),
+        if (batchIds.contains(e.id)) 'reviewBatch': batchIds..remove(e.id),
       });
     } else {
       if (action == 'delete') {

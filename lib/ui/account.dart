@@ -234,39 +234,14 @@ class Account extends StatelessWidget {
               if (state.info['SITE_URL'] != null)
                 line('Website', 'Links', () => go(c, const Policy('SITE_URL'))),
             ], indent: 38),
-            if (d.online && state.info['ACCOUNT_DELETION_URL'] != null) ...[
+            if (d.online) ...[
               gap,
               group([
                 line(
                   'Delete account',
                   'AccountTab',
-                  () async {
-                    final proceed = await panel<bool>(
-                      c,
-                      'Delete account',
-                      (ctx) => stackOf([
-                        Text(
-                          'Review what happens to your cloud files and shared links '
-                          'on the next page. You may need to sign in again.',
-                          style: body,
-                        ),
-                        Text(
-                          'Deleting your account does not cancel an App Store '
-                          'subscription. Manage it separately to stop renewal.',
-                          style: small,
-                        ),
-                        primary('Continue to deletion', () => Navigator.pop(ctx, true)),
-                        link('Manage subscriptions', () => Navigator.pop(ctx, false)),
-                      ]),
-                    );
-                    if (!c.mounted || !d.active || proceed == null) return;
-                    if (proceed) {
-                      await go(c, const Policy('ACCOUNT_DELETION_URL'));
-                    } else {
-                      await d.run(() => d.account('manage'));
-                    }
-                  },
-                  detail: 'Continue to the account deletion page.',
+                  () => go(c, const DeleteAccountPage(), 'deleteAccount'),
+                  detail: 'Review what will be removed and what stays.',
                   danger: true,
                 ),
               ]),
@@ -279,10 +254,11 @@ class Account extends StatelessWidget {
                     'Sign out?',
                     'Your files and subscription stay with your account. Active transfers will stop.',
                     'Sign out',
+                    danger: false,
                   )) {
                 if (d.active) await state.leave();
               }
-            }, danger: d.online),
+            }, secondary: d.online),
             gap,
             Text(
               'Stow ' +
@@ -293,6 +269,133 @@ class Account extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class DeleteAccountPage extends StatefulWidget {
+  const DeleteAccountPage({super.key});
+
+  @override
+  State<DeleteAccountPage> createState() => _DeleteAccountPageState();
+}
+
+class _DeleteAccountPageState extends State<DeleteAccountPage> {
+  bool deleting = false, managing = false;
+  String? problem;
+
+  Future<void> remove(Desk d) async {
+    if (deleting || managing || !d.active) return;
+    final confirmed = await confirm(
+      context,
+      'Delete your Stow account?',
+      'You’ll lose access to this account. Cloud files, shared links and '
+      'orders will remain. Any App Store subscription will keep renewing '
+      'unless you cancel it separately.',
+      'Delete account',
+    );
+    if (!confirmed || !mounted || !d.active || deleting ||
+        ModalRoute.of(context)?.isCurrent != true) return;
+    setState(() {
+      deleting = true;
+      problem = null;
+    });
+    try {
+      await app(context).deleteAccount(d);
+    } catch (error) {
+      if (!mounted || !d.active) return;
+      setState(() {
+        deleting = false;
+        problem = error is PlatformException && error.code == 'stow'
+            ? explain(error)
+            : 'Could not confirm deletion. Check your account before trying again.';
+      });
+    }
+  }
+
+  Future<void> manage(Desk d) async {
+    if (managing || deleting) return;
+    setState(() => managing = true);
+    await d.run(() => d.account('manage'));
+    if (mounted) setState(() => managing = false);
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final d = watch(c);
+    final busy = deleting || managing;
+    return PopScope(
+      canPop: !deleting,
+      child: Screen(
+        ListView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          children: [
+            illustratedSummary(
+              'MoonFolder',
+              stackOf([
+                Text('Before you delete', style: heading),
+                Text(
+                  'Stow will remove your profile and sign you out. '
+                  'Active transfers will stop.',
+                  style: body,
+                ),
+              ], gap: 6),
+            ),
+            gap,
+            group([
+              line(
+                'Cloud files',
+                'DriveMark',
+                busy
+                    ? null
+                    : () => go(c, const Browser(parent: 0, title: 'My drive')),
+                detail: 'Files stay in the cloud. Save or remove them first.',
+              ),
+              line(
+                'Shared links',
+                'Links',
+                busy ? null : () => go(c, const Shares(), 'shares'),
+                detail: 'Links may still work. Stop sharing before deleting your account.',
+              ),
+              line(
+                'Manage subscriptions',
+                'SheetMark',
+                busy ? null : () => manage(d),
+                detail: 'Orders stay on record. Cancel any App Store subscription '
+                    'separately to stop future charges.',
+              ),
+            ], indent: 38),
+            gap,
+            inset(
+              Text(
+                'Stow will clear your saved sign-in, searches, recent activity '
+                'and playback positions here. Files and reviews stored on this '
+                'device won’t be erased.',
+                style: small,
+              ),
+              6,
+            ),
+          ],
+        ),
+        leading: 'Delete account',
+        featured: true,
+        max: 600,
+        footer: stackOf([
+          if (problem != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(problem!, style: small.copyWith(color: risk)),
+            ),
+          Semantics(
+            liveRegion: deleting,
+            child: primary(
+              deleting ? 'Deleting account…' : 'Delete account…',
+              busy ? null : () => remove(d),
+              danger: true,
+            ),
+          ),
+        ]),
       ),
     );
   }
@@ -331,7 +434,6 @@ class _PolicyState extends State<Policy> {
       'PRIVACY_URL': 'Privacy Policy',
       'TERMS_URL': 'Terms of Use',
       'SITE_URL': 'Website',
-      'ACCOUNT_DELETION_URL': 'Delete account',
     }[name];
     if (app(c).info[name] == null)
       return Screen(

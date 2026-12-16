@@ -1,6 +1,6 @@
 # Stow · Flutter 沙盒工程
 
-[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [测试环境](Config/Sandbox.xcconfig) · [24 屏产品说明图](Design/Overview/Product/Stow-Product-HD.png) · [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg) · [插画与空态](Design/Woodcut/Lilac/Art.md)
+[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [测试环境](Config/Sandbox.xcconfig) · [雾蓝配色与插画](Design/Woodcut/Sky/Art.md) · 旧版紫色静态稿 [24 屏](Design/Overview/Product/Stow-Product-HD.png) / [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg)
 
 Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，目标为 iOS 17 及以上的 iPhone 和 iPad，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。签名团队尚未配置。
 
@@ -11,7 +11,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 ## 文件和审阅
 
 - **Recents** 用大图展示上次打开的文件。导入、上传和转存只更新最近列表，不会改写上次打开的记录。没有打开记录时，用最近处理过的文件标注 Recent file。登录后可筛选本机或云盘文件，使用 Search files 或 Paste 收取外链。登录协议初始未勾选。Use local files 可直接进入本机模式。
-- **Files** 中的深紫松林文件夹打开 My drive，浅紫月亮文件夹打开 On this device。中间加号保留当前页面，登录后可上传到根目录、导入本机或新建文件夹。本机模式直接打开文档选择器。进入自建文件夹后可向该目录上传。登录后在本机目录通过 Select 多选文件，Upload 按钮显示文件数。确认目标目录并成功入队后打开 Transfers。
+- **Files** 中的湖蓝松林文件夹打开 My drive，浅蓝月亮文件夹打开 On this device。中间加号保留当前页面，登录后可上传到根目录、导入本机或新建文件夹。本机模式直接打开文档选择器。进入自建文件夹后可向该目录上传。登录后在本机目录通过 Select 多选文件，Upload 按钮显示文件数。确认目标目录并成功入队后打开 Transfers。
 - **Starred** 按账户保留收藏标识。可以查找、排序、切换列表与网格，用 To review 筛出尚未审阅的文件。目录多选可同时包含文件和文件夹，Review 只打开其中的文件。
 - **Account** 提供存储和套餐详情、播放速度、重复播放、协议与账户操作。可从 Account 或 Files 进入 Reviews 和 Transfers。
 - **预览** 下滑打开下一项，上滑返回上一项。长文档从左右边缘切换，视频底部保留进度条手势。也可点 Previous 和 Next。文件审阅支持 Keep、Revise 和 Hold。Save & review next 保存意见后跳到本组下一份可访问、未审阅的文件。Reviews 按当前筛选导出 CSV，选择 All 可导出全部。分享面板关闭后清理临时 CSV，分享原文件不会附带本机批注。
@@ -19,8 +19,8 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 ## 隐私与安全
 
 - **共享内容** 首页合集、搜索结果与接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。Account → Privacy & safety → Hidden shares 可查看、解除屏蔽或主动分享举报记录。分享标识可能授予访问权限。当前没有自动举报渠道或可靠的发布者标识。
-- **搜索** Paste 只填入文本，提交后原文及用户 ID 送到 search-check。本机搜索历史默认关闭，可开启或清空。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
-- **账号删除** 仅在配置 `ACCOUNT_DELETION_URL` 后显示 Delete account。该 HTTPS 地址必须直达可发起真实删除的页面。官网、协议、客服和退出登录均不能替代注销。服务端需要处理身份确认、删除、令牌撤销和结果通知。
+- **搜索** Paste 只填入文本，提交后原文及用户 ID 送到 search-check。本机历史默认开启，按账户保留最近 15 个常规关键词。Paste 快捷入口的原文和含链接分隔符的查询不会新增到历史。用户可主动关闭或清空，之前明确关闭的设置会保留。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
+- **账号注销** 在线账户从 Account → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/ecloud/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
 - **广告** 成功刷新同意状态并获准请求后，仅为符合条件的免费账户请求普通受众的非个性化广告。Account → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
 
 ## 引导和弹窗
@@ -55,7 +55,8 @@ Transfers 为前台串行队列，导入时先复制文件到本机，校验整�
 
 ## 代码和原生能力
 
-- [工作区](lib/data/desk.dart)、[文件与容量](lib/data/models.dart)、[传输](lib/data/transfers.dart)、[分片上传](lib/data/multipart.dart)、[转存与分享](lib/data/publishing.dart) 管理业务状态。iOS 使用[云雾紫睡狐图标](ios/Runner/Assets.xcassets/AppIcon.appiconset/Stow.png)，[图标原稿与提示词](Design/AppIcon/Lilac/Prompts.md)保存在设计目录。[页面](lib/ui) 使用[浅丁香紫原创素材](assets/prints)。空态、请求失败、载入中和筛选无匹配分别展示。没有预置文件、收藏、审阅和用量。
+- [工作区](lib/data/desk.dart)、[文件与容量](lib/data/models.dart)、[传输](lib/data/transfers.dart)、[分片上传](lib/data/multipart.dart)、[转存与分享](lib/data/publishing.dart) 管理业务状态。iOS 使用[蓝色睡狐图标](ios/Runner/Assets.xcassets/AppIcon.appiconset/Stow.png)，[原稿与提示词](Design/Woodcut/Sky/Art.md)保存在设计目录。[页面](lib/ui) 使用[雾蓝原创素材](assets/prints)。空态、请求失败、载入中和筛选无匹配分别展示。没有预置文件、收藏、审阅和用量。
+- [原生请求层](ios/Runner/Gateway.swift) 省略查询参数和 JSON 各层对象的 `input` 字段。`release-package/getV2` 继续用系统首选语言作为 `lang`，缺失时回退到 `en`。预签名上传不改动签名地址或文件内容。
 - [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。外链可通过 `stow://open?link=<短码>` 进入，未配置 Universal Links。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
 - [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。广告依赖同意状态、账户权益与匹配的测试广告位。政策地址尚空，应用内提供沙盒说明，官网入口隐藏。

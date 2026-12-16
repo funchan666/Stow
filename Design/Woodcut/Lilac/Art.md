@@ -1,4 +1,6 @@
-# Stow · 浅丁香紫
+# Stow · 浅丁香紫历史方案
+
+本文记录原版静态稿和导出尺寸。工程内同名素材已更新，当前配色、图集和文件尺寸见[雾蓝方案](../Sky/Art.md)。
 
 [24 屏产品说明图](../../Overview/Product/Stow-Product-HD.png) · [手机预览](../../Overview/Product/Stow-Product-Mobile.jpg) · [睡狐图标](../../AppIcon/Lilac/Stow-Fox.png) · [Flutter 样式](../../../lib/ui/style.dart) · [生成提示词](Light/Prompts.md)
 
