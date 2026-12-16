@@ -1,7 +1,0 @@
-## Swipe
-
-An original single photorealistic UX tutorial hand cutout, actual transparent background. Square PNG. Back of an adult right hand with the index fingertip gently extended diagonally to the UPPER LEFT to touch an invisible vertical touch screen. View from behind the hand, as a phone user would see their own hand reaching forward. Slim relaxed wrist runs out through the bottom right corner. Remaining three fingers loosely curled, one thumb visible relaxed on the left. Realistic anatomy, natural short nails. Warm medium olive skin, simple dark cherry sweatshirt cuff, gentle feathered warm-white studio light with apricot rim glint for visibility against a film. Sharp clean outer silhouette, high-end photographic iOS onboarding cutout. Show only the hand and a short length of wrist, all fingertips in frame, plenty of transparent margin around the index finger, NO objects, NO button, NO phone, NO text, NO graphics, NO arrows, NO lines, NO highlights around tap point, no background, no drop shadow.
-
-## Swipe cutout
-
-Extract a precise clean alpha cutout of only this exact photographed adult hand and cherry cuff. Keep proportions, anatomy and position unchanged. Remove ALL gray white fog and light, especially the cloudiness across the entire top of the reference covering the top corners. All pixels outside the skin and fabric silhouettes must be entirely clear transparent, alpha zero. No surface, no reflection, no glow, no shadows, no ambient background at all. Clean sharp cutout for overlay on dark video. Output single transparent PNG.
