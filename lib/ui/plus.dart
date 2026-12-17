@@ -4,6 +4,72 @@ const _plusStorage = '10 TB';
 const _plusStorageLabel = '$_plusStorage of cloud storage';
 const _plusSummary = '$_plusStorage, faster transfers and no ads.';
 
+Widget _plusBenefits() => illustratedSummary(
+  'MoonFolder',
+  Text('Plus includes $_plusSummary', style: strong),
+);
+
+List<Widget> _spaceUpgrades(BuildContext c, Desk d) {
+  if (d.member != false) return const [];
+  final reward = count(d.profile['reward']) ?? 0;
+  return [
+    _plusBenefits(),
+    primary('See Plus plans', () => Navigator.pop(c, 'plus')),
+    if (d.profile['rewardsExhausted'] == true)
+      Text('Daily ad rewards used. Try again after 04:00 UTC.', style: small)
+    else if (d.profile['rewardAvailable'] == true && reward > 0) ...[
+      primary(
+        'Watch an ad for ${bytes(reward)}',
+        () => Navigator.pop(c, 'reward'),
+        secondary: true,
+      ),
+      Text(
+        'Temporary space resets at 04:00 UTC.',
+        textAlign: TextAlign.center,
+        style: small,
+      ),
+    ] else
+      Text('Ad rewards are unavailable right now.', style: small),
+  ];
+}
+
+Widget _spaceOptions(
+  BuildContext c, {
+  required int total,
+  required int available,
+  required int target,
+  required VoidCallback onContinue,
+  bool uploading = false,
+  int queuedBytes = 0,
+}) {
+  final d = watch(c);
+  final fits = total <= available;
+  final free = d.member == false;
+  final action = uploading ? 'upload' : 'save';
+  return stackOf([
+    Text(fits ? 'Ready to $action' : 'More space needed', style: heading),
+    Text('${bytes(total)} required  ·  ${bytes(available)} available', style: strong),
+    if (queuedBytes > 0)
+      Text('Includes ${bytes(queuedBytes)} already in Transfers.', style: small),
+    Text(d.path(target), style: small),
+    if (d.storage.available != available || d.member == null) ...[
+      const Text('Your storage changed. Check available space again.'),
+      primary('Recheck space', () => Navigator.pop(c, 'retry')),
+    ] else if (!fits) ...[
+      ..._spaceUpgrades(c, d),
+      if (!free) Text('Free up space or select fewer files.', style: small),
+      link('Recheck space', () => Navigator.pop(c, 'retry')),
+    ] else ...[
+      if (free && !uploading) ...[
+        _plusBenefits(),
+        primary('See Plus plans', () => Navigator.pop(c, 'plus')),
+      ],
+      primary('Continue and $action', onContinue, secondary: free && !uploading),
+    ],
+    link('Cancel', () => Navigator.pop(c)),
+  ], gap: 12);
+}
+
 class _PlusEntry extends StatelessWidget {
   const _PlusEntry({required this.member});
   final bool? member;

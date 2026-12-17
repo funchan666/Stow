@@ -343,15 +343,11 @@ class _IncomingState extends State<Incoming> {
         builder: (ctx, snapshot) {
           final account = watch(ctx);
           final free = account.member == false;
-          final benefits = illustratedSummary(
-            'MoonFolder',
-            Text('Plus includes $_plusSummary', style: strong),
-          );
           final offer = snapshot.data;
           if (offer == null) {
             return stackOf([
               Text(account.path(target), style: small),
-              if (free) benefits,
+              if (free) _plusBenefits(),
               if (snapshot.hasError) ...[
                 Text(explain(snapshot.error!), style: strong),
                 primary('Recheck space', () => Navigator.pop(ctx, 'retry')),
@@ -362,58 +358,13 @@ class _IncomingState extends State<Incoming> {
               link('Cancel', () => Navigator.pop(ctx)),
             ], gap: 12);
           }
-          final stale =
-              account.storage.available != offer.available ||
-              account.member == null;
-          return stackOf([
-            Text(
-              offer.fits ? 'Ready to save' : 'More space needed',
-              style: heading,
-            ),
-            Text(
-              bytes(offer.total) +
-                  ' required  ·  ' +
-                  bytes(offer.available) +
-                  ' available',
-              style: strong,
-            ),
-            Text(account.path(offer.target), style: small),
-            if (stale) ...[
-              const Text(
-                'Your storage changed. Check space again before saving.',
-              ),
-              primary('Recheck space', () => Navigator.pop(ctx, 'retry')),
-            ] else ...[
-              if (free) ...[
-                benefits,
-                primary('See Plus plans', () => Navigator.pop(ctx, 'plus')),
-              ],
-              if (offer.fits)
-                primary(
-                  'Continue and save',
-                  () => Navigator.pop(ctx, offer),
-                  secondary: free,
-                )
-              else ...[
-                if (free && account.profile['rewardAvailable'] == true) ...[
-                  primary(
-                    'Watch an ad for ' + bytes(account.profile['reward']),
-                    () => Navigator.pop(ctx, 'reward'),
-                    secondary: true,
-                  ),
-                  Text('Temporary space resets at 04:00 UTC.', style: small),
-                ] else if (free && account.profile['rewardsExhausted'] == true)
-                  Text(
-                    'Daily ad rewards used. New rewards are available at 04:00 UTC.',
-                    style: small,
-                  )
-                else
-                  Text('Free up space or select fewer files.', style: small),
-                link('Recheck space', () => Navigator.pop(ctx, 'retry')),
-              ],
-            ],
-            link('Cancel', () => Navigator.pop(ctx)),
-          ], gap: 12);
+          return _spaceOptions(
+            ctx,
+            total: offer.total,
+            available: offer.available,
+            target: offer.target,
+            onContinue: () => Navigator.pop(ctx, offer),
+          );
         },
       ),
     );
@@ -449,7 +400,9 @@ class _IncomingState extends State<Incoming> {
           if (choice is! Quote) return;
           offer = choice;
         }
-        final saved = await d.commit(
+        final bool saved;
+        try {
+          saved = await d.commit(
           offer,
           (key) {
             if (mounted)
@@ -467,7 +420,15 @@ class _IncomingState extends State<Incoming> {
               _InterstitialTrigger.saved,
             );
           },
-        );
+          );
+        } on Issue catch (error) {
+          if (error != Issue.space) rethrow;
+          // Capacity can change between confirmation and the final write.
+          // The next quote excludes any items already saved by an earlier batch.
+          if (!visible || app(context).pending != null) return;
+          confirmSave = true;
+          continue;
+        }
         if (!d.active) return;
         d.message(saved ? 'Saved to My drive' : 'Already in My drive');
         if (intended != null && visible && app(context).pending == null) {
