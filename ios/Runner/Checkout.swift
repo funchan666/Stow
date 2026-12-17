@@ -87,7 +87,8 @@ struct ReceiptBinding: Codable {
 
     static func resolve(_ orders: [ReceiptBinding], owner: String, product: String, token: UUID?,
                         transaction: String?, original: String?, signedDate: Date?) -> ReceiptBinding? {
-        let scoped = orders.filter { $0.owner == owner && $0.product == product && $0.sandbox }
+        if let token, orders.contains(where: { $0.uuid == token && $0.owner != owner }) { return nil }
+        let scoped = orders.filter { $0.owner == owner && $0.product == product && $0.sandbox && $0.failure == nil }
         if let transaction {
             let exact = scoped.filter { $0.knows(transaction) }
             if !exact.isEmpty {
@@ -95,13 +96,15 @@ struct ReceiptBinding: Codable {
                 return exact[0]
             }
         }
-        if let token, let pending = scoped.first(where: {
-            $0.uuid == token && $0.transaction == nil && $0.failure == nil
-        }) { return pending }
+        if let token, let pending = scoped.first(where: { $0.uuid == token && $0.transaction == nil }) {
+            if let signedDate, let requested = pending.requested, signedDate < requested { return nil }
+            if let original, let previous = pending.switchFrom, previous != original { return nil }
+            return pending
+        }
         guard let original else { return nil }
         if let signedDate {
             let changes = scoped.filter {
-                $0.switchFrom == original && $0.failure == nil && $0.transaction == nil &&
+                $0.switchFrom == original && $0.transaction == nil &&
                 $0.requested.map { $0 <= signedDate } == true
             }
             if !changes.isEmpty { return changes.count == 1 ? changes[0] : nil }
@@ -147,39 +150,34 @@ private struct OrderLedger {
 
     func saved(token: UUID) throws -> ReceiptBinding? {
         let name = "order." + token.uuidString
-        let local: ReceiptBinding? = try Vault.read(name)
-        let order: ReceiptBinding? = try local ?? Vault.read("sync." + name, sync: true)
-        guard order?.uuid == token else { return nil }
-        return order
+        if let local: ReceiptBinding = try Vault.read(name), local.uuid == token { return local }
+        let synced: ReceiptBinding? = try Vault.read("sync." + name, sync: true)
+        return synced?.uuid == token ? synced : nil
     }
 
     func match(product: String, token: UUID?, transaction: String?, original: String?,
                signedDate: Date? = nil) throws -> ReceiptBinding? {
-        let rows = try all()
-        if let match = ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
-                                              transaction: transaction, original: original, signedDate: signedDate) {
-            return match
-        }
-        if let token, !rows.contains(where: { $0.uuid == token }),
-           let legacy = try saved(token: token), legacy.owner == owner, legacy.sandbox,
-           legacy.matches(productID: product, token: token), legacy.failure == nil {
-            return legacy
+        var rows = try all()
+        if let token, !rows.contains(where: { $0.uuid == token }), let legacy = try saved(token: token) {
+            guard legacy.owner == owner else { return nil }
+            rows.append(legacy)
         }
         let keys = [transaction.map { ".transaction." + $0 }, original.map { ".chain." + $0 + "." + product }]
         for suffix in keys.compactMap({ $0 }) {
             if let copy: ReceiptBinding = try Vault.read(key + suffix, sync: true),
                copy.owner == owner, copy.product == product, copy.sandbox,
                token == nil || copy.uuid == token, !rows.contains(where: { $0.uuid == copy.uuid }) {
-                return copy
+                rows.append(copy)
             }
         }
-        return nil
+        return ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
+                                      transaction: transaction, original: original, signedDate: signedDate)
     }
 
     func owns(_ tx: Transaction) throws -> Bool {
         let original = String(tx.originalID)
         if try all().contains(where: {
-            $0.sandbox && ($0.original == original || $0.transaction == original ||
+            $0.sandbox && $0.failure == nil && ($0.original == original || $0.transaction == original ||
                            $0.knows(String(tx.id)) || $0.uuid == tx.appAccountToken)
         }) { return true }
         return try match(product: tx.productID, token: tx.appAccountToken, transaction: String(tx.id),

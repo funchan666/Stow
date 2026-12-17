@@ -136,12 +136,13 @@ struct Limits {
         api.close()
         billing.stop()
     }
-    func updateProfile(requireRelease: Bool = false) async {
+    @discardableResult
+    func updateProfile(requireRelease: Bool = false) async -> Bool {
         profileVersion += 1
         let generation = profileVersion
         do {
             let profile = try await api.profile()
-            guard generation == profileVersion else { return }
+            guard generation == profileVersion else { return false }
             let value = profile["rightExpireTime"]
             if str(value) == nil { membership = .distantPast }
             else { membership = dateValue(value) }
@@ -152,7 +153,7 @@ struct Limits {
         }
         do {
             let data = try await api.release()
-            guard generation == profileVersion else { return }
+            guard generation == profileVersion else { return false }
             remote = data
             limits = Limits(data)
         } catch {
@@ -161,6 +162,7 @@ struct Limits {
         if generation == profileVersion { await ads.refreshEligibility() }
         tick()
         changed()
+        return generation == profileVersion && member != nil && (!requireRelease || !remote.isEmpty)
     }
     var rewardDay: String { String(Int((Date().timeIntervalSince1970 - 14400) / 86400)) }
     func tick() {
