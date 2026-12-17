@@ -202,18 +202,33 @@ class Desk extends ChangeNotifier {
   List<String> strings(String key) => List<String>.from(record[key] ?? []);
   bool get rememberSearches => record['rememberSearches'] != false;
 
-  Future<void> rememberSearch(String query, {required bool pasted}) async {
-    if (!rememberSearches ||
-        pasted ||
-        query.trim().isEmpty ||
-        query.length > 120 ||
-        RegExp(r'[/:?#=&\r\n]').hasMatch(query)) {
-      return;
-    }
-    await patch({
-      'searches': {query, ...strings('searches')}.take(15).toList(),
+  // Order history writes independently of network replies, including Clear.
+  Future<void> _historyWrite = Future<void>.value();
+
+  Future<void> _updateHistory(Future<void> Function() write) {
+    final next = _historyWrite.then((_) async {
+      if (active) await write();
     });
+    _historyWrite = next.catchError((Object _) {});
+    return next;
   }
+
+  Future<void> rememberSearch(String query) => _updateHistory(() async {
+    if (!rememberSearches || query.trim().isEmpty) return;
+    final history = strings('searches');
+    if (history.firstOrNull == query) return;
+    await patch({'searches': {query, ...history}.take(15).toList()});
+  });
+
+  Future<void> clearSearches() =>
+      _updateHistory(() => patch({'searches': <String>[]}));
+
+  Future<void> setRememberSearches(bool enabled) => _updateHistory(
+    () => patch({
+      'rememberSearches': enabled,
+      if (!enabled) 'searches': <String>[],
+    }),
+  );
 
   Json get proofs => fields(record['proof']);
   Json proof(String id) => fields(record['proof']?[id]);

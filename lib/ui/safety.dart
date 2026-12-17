@@ -50,10 +50,7 @@ class PrivacySafety extends StatelessWidget {
                         'Saved searches will be cleared from this device.',
                         'Turn off and clear')) return;
                 if (!d.active) return;
-                await d.run(() => d.patch({
-                  'rememberSearches': !remember,
-                  if (remember) 'searches': <String>[],
-                }));
+                await d.run(() => d.setRememberSearches(!remember));
               },
               detail: remember
                   ? 'Up to 15 recent searches'
@@ -66,13 +63,14 @@ class PrivacySafety extends StatelessWidget {
               line(
                 'Clear search history',
                 'Close',
-                () => d.run(() => d.patch({'searches': <String>[]})),
+                () => d.run(d.clearSearches),
               ),
           ], indent: 38),
           inset(
             Text(
               'Stow sends the text you submit and your account ID to the search service. '
-              'The Paste shortcut fills the search box without adding to your history.',
+              'With search history on, the last 15 searches, including submitted '
+              'links, are saved on this device. Pasting alone saves nothing.',
               style: small,
             ),
             8,

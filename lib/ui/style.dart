@@ -447,6 +447,7 @@ Widget line(
   String? detail,
   Widget? end,
   bool danger = false,
+  int? maxLines,
 }) => Press(
   tap,
   Container(
@@ -469,6 +470,8 @@ Widget line(
             children: [
               Text(
                 title,
+                maxLines: maxLines,
+                overflow: maxLines == null ? null : TextOverflow.ellipsis,
                 style: body.copyWith(
                   fontWeight: FontWeight.w500,
                   color: danger ? risk : ink,

@@ -100,18 +100,32 @@ void main() {
   test('Search history defaults on and respects an explicit opt-out', () async {
     desk.record['searches'] = ['earlier'];
     expect(desk.rememberSearches, isTrue);
-    await desk.rememberSearch('draft', pasted: false);
+    await desk.rememberSearch('draft');
     expect(desk.strings('searches'), ['draft', 'earlier']);
-    await desk.patch({'rememberSearches': false, 'searches': <String>[]});
-    await desk.rememberSearch('private', pasted: false);
+    await desk.setRememberSearches(false);
+    await desk.rememberSearch('private');
     expect(desk.strings('searches'), isEmpty);
   });
 
-  test('History ignores the Paste shortcut and links', () async {
-    await desk.rememberSearch('secret', pasted: true);
-    await desk.rememberSearch('drive.invalid/secret', pasted: false);
-    await desk.rememberSearch(' draft ', pasted: false);
-    expect(desk.strings('searches'), [' draft ']);
+  test('History keeps submitted links intact, newest first, including long queries', () async {
+    const link = '  https://share.invalid/AbC?x=a+b&y=%2F#top  ';
+    final long = 'draft ' * 25;
+    await Future.wait([
+      desk.rememberSearch(link),
+      desk.rememberSearch(long),
+      desk.rememberSearch('drive.invalid/short'),
+      desk.rememberSearch(link),
+      desk.rememberSearch('   '),
+    ]);
+    final expected = [link, 'drive.invalid/short', long];
+    expect(desk.strings('searches'), expected);
+    expect(desk.saved['record']['searches'], expected);
+    await Future.wait([desk.rememberSearch('one'), desk.clearSearches()]);
+    expect(desk.strings('searches'), isEmpty);
+    for (var i = 0; i < 16; i++) {
+      await desk.rememberSearch('query $i');
+    }
+    expect(desk.strings('searches'), List.generate(15, (i) => 'query ${15 - i}'));
   });
 
   test('Photos is free for imported videos and eligible offline copies', () {

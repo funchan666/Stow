@@ -221,15 +221,20 @@ class Entry {
         code(raw['flow_virtual_net_disk']) ??
         landing;
     final own = code(row['externalLinks']);
+    final shortLinks = [
+      for (final fields in [raw, row]) ...[
+        code(fields['shortLink']),
+        code(fields['shortlink']),
+      ],
+    ].whereType<String>();
     final aliases = <String?>{
       save,
       own,
       landing,
       code(raw['externalLinks']),
-      code(raw['shortLink']),
+      ...shortLinks,
       code(extra['externalLinks']),
       code(ad['externalLinks']),
-      code(row['shortLink']),
     }.whereType<String>().toSet();
     if (fallback != null && aliases.isNotEmpty && !aliases.contains(fallback))
       throw Issue.invalid;
@@ -242,9 +247,9 @@ class Entry {
     final source = cloud
         ? own
         : (fallback ??
-              (folder || !hit ? landing : null) ??
-              code(raw['shortLink']) ??
+              (hit ? shortLinks.firstOrNull : null) ??
               landing ??
+              shortLinks.firstOrNull ??
               save ??
               own ??
               aliases.firstOrNull);

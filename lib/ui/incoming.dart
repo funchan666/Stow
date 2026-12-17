@@ -39,10 +39,9 @@ class Lookup extends StatefulWidget {
 class _LookupState extends State<Lookup> {
   late final input = TextEditingController(text: widget.initial);
   late Desk d;
-  String? query, cursor, feed, issue;
-  bool busy = false;
+  String? query, issue;
+  bool busy = false, hidden = false;
   int version = 0;
-  List<Entry> results = [];
   @override
   void dispose() {
     input.dispose();
@@ -52,33 +51,41 @@ class _LookupState extends State<Lookup> {
   void reset() {
     version++;
     query = null;
-    results = [];
-    cursor = null;
-    feed = null;
+    hidden = false;
     issue = null;
     busy = false;
   }
 
-  Future<void> search(String value, {bool more = false}) async {
-    if (value.isEmpty) return;
+  Future<void> search(String value, {bool retry = false}) async {
+    if (value.isEmpty || (busy && value == query)) return;
     FocusScope.of(context).unfocus();
-    if (!more) {
+    if (input.text != value) input.text = value;
+    setState(() {
       reset();
       query = value;
-      input.text = value;
-      d.run(() => d.rememberSearch(value, pasted: widget.initial == value));
-    }
-    final id = ++version;
-    setState(() {
       busy = true;
-      issue = null;
     });
+    final id = version, desk = d;
+    if (!retry) unawaited(desk.run(() => desk.rememberSearch(value)));
     try {
-      final page = await d.api.search(value, cursor: cursor, feed: feed);
-      if (!mounted || id != version) return;
-      cursor = page.cursor;
-      feed = page.feed;
-      results.addAll(page.items);
+      final page = await desk.api.search(value);
+      if (!mounted || id != version || !desk.active || desk != d) return;
+      if (ModalRoute.isCurrentOf(context) != true || app(context).pending != null) {
+        query = null;
+        return;
+      }
+      if (page.items.isEmpty) return;
+      // The search service resolves a single share. Only its response can
+      // supply the code, never a substring of the user's input.
+      final matches = desk.safety.visible(page.items);
+      if (matches.isEmpty) {
+        hidden = true;
+        return;
+      }
+      final source = matches.map((item) => item.source).toSet().singleOrNull;
+      if (source == null) throw const Issue('Enter one shared link or code.');
+      incoming(context, source);
+      query = null;
     } catch (e) {
       if (mounted && id == version) issue = explain(e);
     } finally {
@@ -91,14 +98,13 @@ class _LookupState extends State<Lookup> {
     d = watch(c);
     final history = d.rememberSearches ? d.strings('searches') : <String>[];
     if (d.safety.unavailable) return const HiddenShares();
-    final matches = d.safety.visible(results);
     return Screen(
       Column(
         children: [
           inset(
             field(
               input,
-              'Name or shared link',
+              'Shared link or code',
               search: true,
               submit: (v) => search(v),
               focus: widget.initial.isEmpty,
@@ -113,49 +119,43 @@ class _LookupState extends State<Lookup> {
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
-                if (query == null) ...[
-                  Text(
-                    'Search sends this text and your account ID to Stow.',
-                    style: small,
+                Text(
+                  d.rememberSearches
+                      ? 'Stow receives your search and account ID. Searches, including links, are saved on this device.'
+                      : 'Stow receives your search and account ID. Search history is off.',
+                  style: small,
+                ),
+                gap,
+                if (busy)
+                  busyText('Searching…')
+                else if (issue != null)
+                  failed(issue!, () => search(query!, retry: true))
+                else if (hidden)
+                  hiddenNotice(c)
+                else if (query != null)
+                  const Empty(
+                    'EmptyFind',
+                    'No matching share',
+                    'Check the link or code and try again.',
+                  )
+                else if (history.isEmpty)
+                  const Empty(
+                    'EmptyFind',
+                    'Find shared files',
+                    'Enter a shared link or code.',
                   ),
-                  gap,
-                  if (history.isEmpty)
-                    const Empty(
-                      'EmptyFind',
-                      'Find shared files',
-                      'Search by name or paste a shared link.',
-                    )
-                  else ...[
-                    Row(
-                      children: [
-                        Expanded(child: caption('Recent searches')),
-                        link(
-                          'Clear',
-                          () => d.run(() => d.patch({'searches': <String>[]})),
-                        ),
-                      ],
-                    ),
-                    group([
-                      for (final key in history)
-                        line(key, 'Search', () => search(key)),
-                    ]),
-                  ],
-                ] else ...[
-                  for (final item in matches) sharedLine(c, d, item),
-                  if (busy)
-                    busyText('Searching…')
-                  else if (issue != null)
-                    failed(issue!, () => search(query!, more: cursor != null))
-                  else if (matches.isEmpty && results.isNotEmpty)
-                    hiddenNotice(c, cursor == null ? null : () => search(query!, more: true))
-                  else if (results.isEmpty)
-                    const Empty(
-                      'EmptyFind',
-                      'No matching files',
-                      'Try another name or check the link.',
-                    )
-                  else if (cursor != null)
-                    link('Load more', () => search(query!, more: true)),
+                if (history.isNotEmpty) ...[
+                  if (busy || query != null) gap,
+                  Row(
+                    children: [
+                      Expanded(child: caption('Recent searches')),
+                      link('Clear', () => d.run(d.clearSearches)),
+                    ],
+                  ),
+                  group([
+                    for (final key in history)
+                      line(key, 'Search', () => search(key), maxLines: 2),
+                  ]),
                 ],
               ],
             ),
