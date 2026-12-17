@@ -796,6 +796,57 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'Back from Plus keeps the account card and dock stable during the slide',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(402, 874);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final previous = layoutInfo.value;
+      addTearDown(() => layoutInfo.value = previous);
+      const layout = {
+        'width': 402.0,
+        'height': 874.0,
+        'left': 16.0,
+        'right': 16.0,
+        'regions': [],
+      };
+      layoutInfo.value = layout;
+      await start(tester);
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+      final card = find.ancestor(
+        of: find.text('Manage plan'),
+        matching: find.byType(Press),
+      );
+      final dock = find.byType(Dock);
+      final cardSize = tester.getSize(card);
+      final dockSize = tester.getSize(dock);
+      await tester.tap(find.text('Manage plan'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PlusPage), findsOneWidget);
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is Press && w.label == 'Go back'),
+      );
+      await tester.pump();
+      layoutInfo.value = {...layout, 'left': 56.0};
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(tester.getSize(card), cardSize);
+        expect(tester.getSize(dock), dockSize);
+        expect(find.text('Account'), findsOneWidget);
+      }
+      layoutInfo.value = layout;
+      await tester.pumpAndSettle();
+      expect(tester.getSize(card), cardSize);
+      expect(tester.getSize(dock), dockSize);
+      expect(find.byType(PlusPage), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('Settings keeps account deletion behind a review page', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
