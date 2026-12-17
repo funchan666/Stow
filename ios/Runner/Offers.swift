@@ -8,32 +8,16 @@ enum InterstitialTrigger: String {
 }
 
 struct GooglePlacements {
-    static let sampleAppID = "ca-app-pub-3940256099942544~1458002511"
-    private static let sampleUnits = [
-        1: "ca-app-pub-3940256099942544/5575463023",
-        3: "ca-app-pub-3940256099942544/4411468910",
-        5: "ca-app-pub-3940256099942544/1712485313"
-    ]
-
     struct Unit {
         let id: String
         let minutes: Int64
     }
 
-    let usesSampleUnits: Bool
     private(set) var units: [Int:Unit] = [:]
     private(set) var interstitialIssue = "missing adType 3"
 
     init(_ list: Any?, appID: String?) {
-        usesSampleUnits = appID == Self.sampleAppID
         let rows = (list as? [Any])?.compactMap { $0 as? Map } ?? []
-        if usesSampleUnits {
-            for (type, id) in Self.sampleUnits {
-                let row = rows.first { number($0["adType"]) == Int64(type) }
-                units[type] = Unit(id:id, minutes:number(row?["displayInterval"]) ?? 0)
-            }
-            return
-        }
         guard !rows.isEmpty else {
             interstitialIssue = "getV2 adList unavailable"
             return
@@ -179,8 +163,7 @@ struct AdFrequency {
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
         if let desk, desk.online, desk.member == false {
             if let unit = placement(3) {
-                let source = desk.placements.usesSampleUnits ? "Google demo" : "getV2"
-                interstitialLog.notice("adType 3: \(source, privacy: .public), interval \(unit.minutes, privacy: .public) min")
+                interstitialLog.notice("adType 3: getV2, interval \(unit.minutes, privacy: .public) min")
             } else {
                 interstitialLog.notice("No interstitial: \(desk.placements.interstitialIssue, privacy: .public)")
             }

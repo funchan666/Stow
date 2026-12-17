@@ -211,26 +211,18 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(other.allows(3, minutes:2, now:now))
     }
 
-    func testSampleAppUsesOfficialUnitsEvenWithoutAnAdList() {
-        let sample = GooglePlacements(nil, appID:GooglePlacements.sampleAppID)
-        XCTAssertTrue(sample.usesSampleUnits)
-        XCTAssertEqual(sample.units[1]?.id, "ca-app-pub-3940256099942544/5575463023")
-        XCTAssertEqual(sample.units[3]?.id, "ca-app-pub-3940256099942544/4411468910")
-        XCTAssertEqual(sample.units[5]?.id, "ca-app-pub-3940256099942544/1712485313")
-        XCTAssertEqual(sample.units[3]?.minutes, 0)
+    func testOnlyConfiguredAdUnitsAreAvailable() {
         let rows: [Map] = [
             ["adType":1, "displayInterval":20],
             ["adType":"3", "displayInterval":"2", "advertiser":"google",
              "config":["appId":"ca-app-pub-123~456", "adUnitId":"ca-app-pub-123/789"]]
         ]
-        let configured = GooglePlacements(rows, appID:GooglePlacements.sampleAppID)
-        XCTAssertEqual(configured.units[3]?.id, sample.units[3]?.id)
-        XCTAssertEqual(configured.units[3]?.minutes, 2)
-        XCTAssertEqual(configured.units[1]?.minutes, 20)
         let live = GooglePlacements(rows, appID:"ca-app-pub-123~456")
-        XCTAssertFalse(live.usesSampleUnits)
         XCTAssertEqual(live.units[3]?.id, "ca-app-pub-123/789")
+        XCTAssertEqual(live.units[3]?.minutes, 2)
         XCTAssertNil(live.units[1])
+        XCTAssertNil(live.units[5])
+        XCTAssertTrue(GooglePlacements(rows, appID:nil).units.isEmpty)
         XCTAssertTrue(GooglePlacements(nil, appID:"ca-app-pub-123~456").units.isEmpty)
     }
 

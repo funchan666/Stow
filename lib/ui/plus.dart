@@ -546,6 +546,14 @@ class _PlusPageState extends State<PlusPage> {
     final hasPlan = d.member == true || subscribed;
     final chosen = selection(plans);
     final manage = chosen == null && hasPlan;
+    final needsPrice = !manage && chosen == null && priced.isEmpty;
+    final VoidCallback? submit = switch (chosen) {
+      _ when busy => null,
+      _ when manage => () => perform('manage'),
+      _ when needsPrice => () => perform('prices'),
+      null => null,
+      final plan => () => perform('purchase', quote: plan),
+    };
     final issue = checking
         ? null
         : text(p['pricing']) ??
@@ -563,6 +571,7 @@ class _PlusPageState extends State<PlusPage> {
       'manage' => 'Opening subscriptions…',
       _ when checking => 'Checking prices…',
       _ when manage => 'Manage subscription',
+      _ when needsPrice => 'Check local prices',
       _ when chosen != null && subscribed =>
         'Switch for ${chosen.price} ${chosen.period.toLowerCase()}',
       _ when chosen != null =>
@@ -592,12 +601,13 @@ class _PlusPageState extends State<PlusPage> {
               for (final plan in plans)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: planRow(plan, chosen, busy),
+                  child: planRow(plan, chosen, busy, checking: checking),
                 ),
               if (checking) busyText('Checking App Store prices…'),
               if (issue != null) ...[
                 Text(issue, style: small, textAlign: TextAlign.center),
-                link('Check local prices', busy ? null : () => perform('prices')),
+                if (!needsPrice)
+                  link('Check local prices', busy ? null : () => perform('prices')),
               ],
               if (!manage)
                 link(
@@ -636,14 +646,7 @@ class _PlusPageState extends State<PlusPage> {
             liveRegion: true,
             child: Text(status, style: strong, textAlign: TextAlign.center),
           ),
-        primary(
-          submitLabel,
-          busy || (!manage && chosen == null)
-              ? null
-              : manage
-              ? () => perform('manage')
-              : () => perform('purchase', quote: chosen),
-        ),
+        primary(submitLabel, submit),
         Text(
           'Subscriptions renew automatically until canceled. Manage or cancel in your Apple Account before renewal.',
           style: small,
@@ -653,7 +656,7 @@ class _PlusPageState extends State<PlusPage> {
     );
   }
 
-  Widget planRow(Json row, _Plan? chosen, bool busy) {
+  Widget planRow(Json row, _Plan? chosen, bool busy, {required bool checking}) {
     final plan = _pricedPlan(row);
     if (plan != null) {
       return _PlanOption(
@@ -664,6 +667,7 @@ class _PlusPageState extends State<PlusPage> {
             : () => setState(() => selectedID = plan.id),
       );
     }
+    final reference = text(row['usReferencePrice']);
     return Semantics(
       container: true,
       enabled: false,
@@ -675,7 +679,17 @@ class _PlusPageState extends State<PlusPage> {
             if (row['held'] == true) Text('Current', style: accentLabel)
             else if (row['next'] == true) Text('Scheduled', style: accentLabel),
             Text(text(row['name']) ?? 'Stow Plus', style: strong),
-            Text('Local price unavailable', style: small),
+            if (reference != null) ...[
+              Text('US reference price', style: small),
+              Text(
+                reference,
+                style: strong.copyWith(
+                  color: actionInk,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ] else if (!checking)
+              Text('Local price unavailable', style: small),
           ],
           gap: 3,
           align: CrossAxisAlignment.start,

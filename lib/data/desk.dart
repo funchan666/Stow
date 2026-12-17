@@ -674,7 +674,6 @@ class Desk extends ChangeNotifier {
       await reload();
     }
     checkTarget(parent);
-    if (kDebugMode) debugPrint('StowFolder POST resource/folder');
     final result = await api.post('resource/folder', {
       'parentId': parent,
       'name': name,
@@ -698,7 +697,6 @@ class Desk extends ChangeNotifier {
         folder.node != id ||
         !folder.personal ||
         folder.parent != parent) {
-      if (kDebugMode) debugPrint('StowFolder could not verify response');
       invalidate();
       throw const Issue(
         'Couldn’t confirm the new folder. Check My drive before trying again.',
@@ -706,7 +704,6 @@ class Desk extends ChangeNotifier {
     }
     _advanceDrive(createdFolder: folder.node);
     inventory = {...inventory, folder.node!: folder};
-    if (kDebugMode) debugPrint('StowFolder creation confirmed');
     changed();
     message(parent == 0 ? 'Folder created in My drive' : 'Folder created');
   }

@@ -230,6 +230,8 @@ extension Session {
                 if let product = billing.products[plan.id] {
                     data["price"] = product.displayPrice
                     data["period"] = Plan.period(product)
+                } else {
+                    data["usReferencePrice"] = plan.term.usReferencePrice
                 }
                 return data
             }

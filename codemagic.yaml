@@ -1,0 +1,109 @@
+workflows:
+  stow-ios-app-store:
+    name: Stow iOS App Store
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    integrations:
+      app_store_connect: Stow
+
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: io.velmori.stow
+
+      vars:
+        BUNDLE_ID: "io.velmori.stow"
+        XCODE_WORKSPACE: "ios/Runner.xcworkspace"
+        XCODE_SCHEME: "Runner"
+        APP_STORE_APPLE_ID: "6848599146"
+        FLUTTER_SWIFT_PACKAGE_MANAGER: "true"
+
+      flutter: "3.44.0"
+      xcode: "27.2"
+
+    scripts:
+      - name: Verify Stow release configuration
+        script: |
+          set -euo pipefail
+          test -f "$XCODE_WORKSPACE/contents.xcworkspacedata"
+          test -f "ios/Runner.xcodeproj/xcshareddata/xcschemes/$XCODE_SCHEME.xcscheme"
+          grep -Fqx "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID" Config/Production.xcconfig
+          grep -Fqx "BUSINESS_PACKAGE = $BUNDLE_ID" Config/Production.xcconfig
+
+      - name: Select the next Stow build number
+        script: |
+          set -euo pipefail
+          latest="$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --platform IOS)"
+          latest="${latest:-0}"
+          if [[ ! "$latest" =~ ^[0-9]+$ ]]; then
+            echo "Unexpected App Store Connect build number: $latest" >&2
+            exit 1
+          fi
+          next=$((10#$latest + 1))
+          if (( PROJECT_BUILD_NUMBER > next )); then
+            next="$PROJECT_BUILD_NUMBER"
+          fi
+          echo "STOW_BUILD_NUMBER=$next" >> "$CM_ENV"
+          echo "Using Stow build $next"
+
+      - name: Prepare Flutter and Swift packages
+        script: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build ios --config-only --release --no-codesign --no-pub \
+            --build-number="$STOW_BUILD_NUMBER"
+          xcodebuild -resolvePackageDependencies \
+            -workspace "$XCODE_WORKSPACE" -scheme "$XCODE_SCHEME"
+
+      - name: Apply App Store signing profiles
+        script: |
+          set -euo pipefail
+          printf '\nPRODUCT_BUNDLE_IDENTIFIER = %s\n' "$BUNDLE_ID" >> ios/Flutter/Release.xcconfig
+          xcode-project use-profiles --project ios/Runner.xcodeproj \
+            --custom-export-options='{"manageAppVersionAndBuildNumber":false}'
+          /usr/libexec/PlistBuddy -c "Print :provisioningProfiles:$BUNDLE_ID" \
+            "$HOME/export_options.plist" > /dev/null
+
+      - name: Build signed IPA
+        script: |
+          set -euo pipefail
+          flutter build ipa --release --no-pub \
+            --build-number="$STOW_BUILD_NUMBER" \
+            --export-options-plist="$HOME/export_options.plist"
+
+      - name: Verify the exported Stow IPA
+        script: |
+          set -euo pipefail
+          set -- build/ios/ipa/*.ipa
+          if [ "$#" -ne 1 ] || [ ! -s "$1" ]; then
+            echo "Expected exactly one signed Stow IPA" >&2
+            exit 1
+          fi
+          info="$(mktemp)"
+          trap 'rm -f "$info"' EXIT
+          unzip -p "$1" 'Payload/Runner.app/Info.plist' > "$info"
+          bundle="$(plutil -extract CFBundleIdentifier raw -o - "$info")"
+          version="$(plutil -extract CFBundleShortVersionString raw -o - "$info")"
+          build="$(plutil -extract CFBundleVersion raw -o - "$info")"
+          echo "Exported $bundle $version ($build)"
+          test "$bundle" = "$BUNDLE_ID"
+          test "$build" = "$STOW_BUILD_NUMBER"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/archive/*.xcarchive/dSYMs/*.dSYM
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      email:
+        recipients:
+          - funchan@126.com
+        notify:
+          success: true
+          failure: true
+
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false

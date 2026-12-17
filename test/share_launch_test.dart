@@ -940,6 +940,45 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Plus checks local prices before accepting an order', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(402, 874);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final orders = <String>[];
+    final plans = <Map<String, Object>>[
+      {
+        'id': 'stow.plus.monthly',
+        'name': 'Monthly',
+        'usReferencePrice': 'USD 9.99 per month',
+      },
+      {
+        'id': 'stow.plus.yearly',
+        'name': 'Annual',
+        'usReferencePrice': 'USD 99.99 per year',
+      },
+    ];
+    await start(tester, free: true, plans: plans, onPurchase: orders.add);
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View plans'));
+    await tester.pumpAndSettle();
+    expect(find.text('US reference price'), findsNWidgets(2));
+    expect(find.text('USD 9.99 per month'), findsOneWidget);
+    expect(find.text('USD 99.99 per year'), findsOneWidget);
+    expect(find.text('Local price unavailable'), findsNothing);
+    expect(find.textContaining('Subscribe for'), findsNothing);
+    expect(orders, isEmpty);
+    plans.last.addAll({'price': '€89.99', 'period': 'Every year'});
+    await tester.tap(find.text('Check local prices'));
+    await tester.pumpAndSettle();
+    expect(find.text('USD 99.99 per year'), findsNothing);
+    expect(orders, isEmpty);
+    await tester.tap(find.text('Subscribe for €89.99 every year'));
+    await tester.pumpAndSettle();
+    expect(orders, ['stow.plus.yearly']);
+  });
+
   testWidgets('Plus unlocks after cancellation and ignores repeated taps', (
     tester,
   ) async {

@@ -246,20 +246,12 @@ class TransferQueue {
             attempt == 0) {
           continue;
         }
-        if (kDebugMode) {
-          debugPrint('StowUpload preflight ${reading.name} read failed');
-        }
         throw reading;
       }
       final issue =
           _accountIssue ??
           (desk.storage.available == null ? UploadCheck.usage : null);
       if (issue == null) return;
-      if (kDebugMode) {
-        debugPrint(
-          'StowUpload preflight ${issue.name} unknown, read ${attempt + 1}',
-        );
-      }
       if (!desk.online || attempt == 1) throw issue;
     }
   }

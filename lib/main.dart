@@ -353,10 +353,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     ModalRoute<dynamic>? source,
     _InterstitialTrigger trigger,
   ) async {
-    void skip(String reason) =>
-        debugPrint('Interstitial ${trigger.name} skipped: $reason');
     if (!mounted || desk != d || !d.active || !d.online || d.member != false) {
-      skip('account ineligible or not ready');
       return;
     }
     if (d.picking ||
@@ -364,7 +361,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         deleting != null ||
         d.profile['plusBusy'] == true ||
         d.profile['adBusy'] == true) {
-      skip('another action is active');
       return;
     }
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
@@ -375,16 +371,13 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         (source.settings.name == 'preview') !=
             (trigger == _InterstitialTrigger.videoPlay) ||
         (trigger == _InterstitialTrigger.saved && source is! _IncomingRoute)) {
-      skip('source page is not active');
       return;
     }
     _ratingTimer?.cancel();
     try {
       await d.api.call('interstitial', {'trigger': trigger.name});
-    } catch (error) {
-      debugPrint(
-        'Interstitial ${trigger.name}: bridge failed (${error.runtimeType})',
-      );
+    } catch (_) {
+      return;
     }
   }
 

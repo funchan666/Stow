@@ -266,6 +266,7 @@ struct RatingHistory {
             return nil
         case "start":
             desk.billing.observe()
+            desk.billing.preparePrices()
             await desk.updateProfile()
         case "refresh": await desk.updateProfile()
         case "consent":
@@ -284,7 +285,7 @@ struct RatingHistory {
             }
             await desk.ads.interstitial(trigger)
             return nil
-        case "prices": desk.billing.prices()
+        case "prices": desk.billing.preparePrices()
         case "purchase":
             guard let plan = Plan.all.first(where:{ $0.id == str(args["id"]) }) else { throw Issue.invalid }
             guard let scene = account.window?.windowScene else { throw Issue("Return to Stow to confirm your purchase.") }

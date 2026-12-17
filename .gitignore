@@ -11,3 +11,13 @@ build/
 coverage/
 .idea/
 *.iml
+.vscode/
+*.xcarchive/
+*.xcresult/
+*.dSYM/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+*.log
+._*

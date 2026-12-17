@@ -11,6 +11,13 @@ struct Plan: Identifiable {
     enum Term: String {
         case monthly = "Monthly"
         case annual = "Annual"
+
+        var usReferencePrice: String {
+            switch self {
+            case .monthly: return "USD 9.99 per month"
+            case .annual: return "USD 99.99 per year"
+            }
+        }
     }
 
     static let all = [
@@ -312,6 +319,7 @@ enum PurchaseStage: String {
     private var storefront: Task<Void, Never>?
     private var subscriptions: Task<Void, Never>?
     private var catalog: Task<Void, Never>?
+    private var catalogDate: ContinuousClock.Instant?
     private var priceTimer: Task<Void, Never>?
     private var statusTask: Task<Void, Never>?
     private var action: Task<Void, Never>?
@@ -355,6 +363,7 @@ enum PurchaseStage: String {
         storefront = Task { [weak self] in
             for await _ in Storefront.updates {
                 guard let self, !Task.isCancelled else { return }
+                self.statusTask?.cancel()
                 self.products = [:]
                 self.current = [:]
                 self.prices()
@@ -411,10 +420,21 @@ enum PurchaseStage: String {
         }
     }
 
+    func preparePrices() {
+        guard !loading else { return }
+        if let catalogDate, products.count == Plan.all.count,
+           catalogDate.duration(to: .now) < .seconds(300) {
+            refreshPlans()
+            return
+        }
+        prices()
+    }
+
     func prices() {
         guard desk?.online == true else { return }
         catalog?.cancel()
         priceTimer?.cancel()
+        catalogDate = nil
         loading = true
         pricing = nil
         publish()
@@ -422,6 +442,7 @@ enum PurchaseStage: String {
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             guard let self, self.loading else { return }
             catalog?.cancel()
+            products = [:]
             loading = false
             pricing = "App Store prices are taking longer than expected. Please try again."
             publish()
@@ -438,6 +459,7 @@ enum PurchaseStage: String {
                 let groups = Set(found.values.compactMap { $0.subscription?.subscriptionGroupID })
                 guard groups.count <= 1 else { throw Issue.invalid }
                 products = found
+                catalogDate = .now
                 if found.isEmpty { pricing = "App Store prices are unavailable. Check again before subscribing." }
                 else if found.count < ids.count { pricing = "Only plans with a local App Store price are available." }
                 refreshPlans()
