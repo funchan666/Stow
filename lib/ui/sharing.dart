@@ -106,7 +106,7 @@ class _SharesState extends State<Shares> {
       ]),
     );
     if (!mounted) return;
-    if (result == 'open') incoming(context, row.short);
+    if (result == 'open') incoming(context, row.short, origin: ShareOrigin.own);
     if (result == 'stop') await stop({row.id});
   }
 

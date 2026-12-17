@@ -3,6 +3,22 @@ import AVKit
 import QuickLook
 import WebKit
 
+enum SiteNavigation {
+    private static let hosts: Set<String> = {
+        var names = Set(Setup.policyKeys.compactMap { secure(Setup.value($0))?.host?.lowercased() })
+        if let site = secure(Setup.value("SITE_URL"))?.host?.lowercased(), site.hasPrefix("www.") {
+            names.insert(String(site.dropFirst(4)))
+        }
+        return names
+    }()
+
+    static func allows(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host else { return false }
+        return hosts.contains(host.lowercased())
+    }
+}
+
 final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     weak var bridge: StowBridge?
     init(bridge: StowBridge) { self.bridge = bridge }
@@ -187,16 +203,31 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     func webView(_ webView: WKWebView,didFailProvisionalNavigation navigation: WKNavigation!,withError error: Error) { event("failed") }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, url.scheme == "mailto", action.navigationType == .linkActivated {
-            decisionHandler(.cancel)
-            UIApplication.shared.open(url)
+        let url = action.request.url
+        let tapped = action.navigationType == .linkActivated && action.sourceFrame.isMainFrame
+        if SiteNavigation.allows(url), action.targetFrame != nil || tapped {
+            decisionHandler(.allow)
             return
         }
-        decisionHandler(action.request.url?.scheme == "https" ? .allow : .cancel)
+        decisionHandler(.cancel)
+        if tapped, let url, url.scheme == "mailto" || secure(url.absoluteString) != nil {
+            UIApplication.shared.open(url)
+        } else if action.targetFrame?.isMainFrame == true && lastStatus.isEmpty {
+            event("failed")
+        }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        let allowed = SiteNavigation.allows(response.response.url)
+        decisionHandler(allowed ? .allow : .cancel)
+        if !allowed && response.isForMainFrame && lastStatus.isEmpty { event("failed") }
     }
     func webView(_ webView: WKWebView,createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction,windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if action.targetFrame == nil && action.request.url?.scheme == "https" { webView.load(action.request) }
+        if action.targetFrame == nil, action.navigationType == .linkActivated,
+           action.sourceFrame.isMainFrame, SiteNavigation.allows(action.request.url) {
+            webView.load(action.request)
+        }
         return nil
     }
 }

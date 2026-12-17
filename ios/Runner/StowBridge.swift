@@ -88,7 +88,8 @@ struct RatingHistory {
 
     private var pendingLink: Map? {
         guard let code = account.launch.code else { return nil }
-        return ["id":account.launch.id, "code":code, "session":account.desk?.id ?? ""]
+        return ["id":account.launch.id, "code":code, "session":account.desk?.id ?? "",
+                "openedAtSignIn":account.launch.openedAtSignIn]
     }
 
     func deliverLink() {

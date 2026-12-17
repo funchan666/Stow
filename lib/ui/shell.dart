@@ -210,15 +210,16 @@ class _WelcomeState extends State<Welcome> {
         : widget.notice ?? '';
     return Band(
       child: stackOf([
-        if (widget.shared)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(
-              'Sign in to open the shared files.',
-              style: strong,
-              textAlign: TextAlign.center,
-            ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Text(
+            widget.shared
+                ? 'Sign in to open the shared files.'
+                : 'Stow may open a shared link automatically after sign-in.',
+            style: widget.shared ? strong : small,
+            textAlign: TextAlign.center,
           ),
+        ),
         _SignInButtons(onSelect: widget.busy ? null : _signIn),
         const SizedBox(height: 14),
         _agreement(),
@@ -540,7 +541,7 @@ Widget searchEntry(BuildContext c, {bool plus = false}) {
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                tapIcon('Search', 'Search shared files', search),
+                tapIcon('Search', 'Find a share by link or code', search),
                 link('Paste', paste),
                 if (plus) link('Plus', plans),
               ],
@@ -565,7 +566,7 @@ Widget searchEntry(BuildContext c, {bool plus = false}) {
                             space,
                             Expanded(
                               child: Text(
-                                'Search files',
+                                'Find a share',
                                 style: body.copyWith(color: muted),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -573,7 +574,7 @@ Widget searchEntry(BuildContext c, {bool plus = false}) {
                             ),
                           ],
                         ),
-                        label: 'Search shared files',
+                        label: 'Find a share by link or code',
                       ),
                     ),
                     Container(height: 18, width: 1, color: rule),
@@ -606,11 +607,11 @@ Widget searchEntry(BuildContext c, {bool plus = false}) {
 }
 
 Widget transferLine(BuildContext c, Desk d) => line(
-  'Transfers',
+  'File transfers',
   'Transfer',
   () => go(c, const Transfers()),
   detail: d.transfers.pending == 0
-      ? null
+      ? 'Uploads and downloads'
       : d.transfers.pending.toString() + ' in progress',
 );
 Widget reviewLine(BuildContext c, Desk d) => line(

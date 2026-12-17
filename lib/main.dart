@@ -56,7 +56,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   Desk? prompting;
   Desk? deleting;
   String? notice, toast;
-  ({int id, String code})? pending;
+  ({int id, String code, ShareOrigin origin})? pending;
   int _lastLink = 0;
   int? _confirmingLink;
   bool _dispatchScheduled = false;
@@ -253,7 +253,13 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     _lastLink = id;
     _ratingTimer?.cancel();
     _linkRetry?.cancel();
-    pending = (id: id, code: link);
+    pending = (
+      id: id,
+      code: link,
+      origin: row['openedAtSignIn'] == true
+          ? ShareOrigin.signIn
+          : ShareOrigin.link,
+    );
     if (desk == null) setState(() {});
     dispatch();
   }
@@ -301,7 +307,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     }
     if (top is! _IncomingRoute || top.code != link.code) {
       nav.pushAndRemoveUntil(
-        _IncomingRoute(link.code, delivery: link.id),
+        _IncomingRoute(link.code, link.origin, delivery: link.id),
         (r) => r.isFirst,
       );
       return;
@@ -314,6 +320,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     if (top.delivery != link.id) {
       if (page.busy) return;
       top.delivery = link.id;
+      top.origin = link.origin;
       unawaited(page.load(reopening: true));
     }
     unawaited(_confirmLink(d, link.id));

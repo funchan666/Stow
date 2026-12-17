@@ -105,8 +105,6 @@ class Account extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final d = watch(c), p = d.profile;
-    final speed = (d.record['speed'] as num?)?.toDouble() ?? 1;
-    final loop = d.record['loop'] == true;
     final state = app(c);
     return Center(
       child: ConstrainedBox(
@@ -167,101 +165,18 @@ class Account extends StatelessWidget {
                 ),
               ),
             gap,
-            group([reviewLine(c, d), transferLine(c, d)], indent: 38),
-            gap,
-            if (d.online) ...[
-              group([
-                line(
-                  'Privacy & safety',
-                  'AccountTab',
-                  () => go(c, const PrivacySafety()),
-                  detail: 'Hidden shares and search history',
-                ),
-                line(
-                  'Report an ad',
-                  'Edit',
-                  () => adReport(c, d),
-                  detail: 'How ads are selected and how to report one',
-                ),
-                if (p['privacy'] == true)
-                  line(
-                    'Ad privacy options',
-                    'SheetMark',
-                    () => d.run(() => d.account('privacy')),
-                  ),
-              ], indent: 38),
-              gap,
-            ],
             group([
+              reviewLine(c, d),
+              transferLine(c, d),
               line(
-                'Playback speed',
-                null,
-                () async {
-                  final picked = await menu(c, 'Playback speed', [
-                    for (final v in [.75, 1, 1.25, 1.5, 2])
-                      Choice('$v', '$v×', null, selected: speed == v),
-                  ]);
-                  if (picked != null)
-                    await d.run(() => d.patch({'speed': double.parse(picked)}));
-                },
-                end: Text(
-                  (speed == speed.toInt()
-                          ? speed.toInt().toString()
-                          : speed.toString()) +
-                      '×',
-                  style: strong.copyWith(color: accent),
-                ),
+                'Settings',
+                'List',
+                () => go(c, const _AccountSettings(), 'settings'),
+                detail: d.online
+                    ? 'Privacy, playback and account options'
+                    : 'Playback and app information',
               ),
-              line(
-                'Repeat current file',
-                null,
-                () => d.run(() => d.patch({'loop': !loop})),
-                end: Semantics(checked: loop, child: dot(loop)),
-              ),
-            ]),
-            gap,
-            FutureBuilder<bool>(
-              future: d.tab == 3 ? d.canRateApp : null,
-              builder: (context, snapshot) => group([
-                line(
-                  'Terms of Use',
-                  'SheetMark',
-                  () => go(c, const Policy('TERMS_URL')),
-                ),
-                line(
-                  'Privacy Policy',
-                  'SheetMark',
-                  () => go(c, const Policy('PRIVACY_URL')),
-                ),
-                if (state.info['SITE_URL'] != null)
-                  line(
-                    'Website',
-                    'Links',
-                    () => go(c, const Policy('SITE_URL')),
-                  ),
-                if (snapshot.data == true)
-                  line(
-                    'Rate Stow',
-                    'StarTab',
-                    () => d.run(() async {
-                      await d.api.call('writeReview');
-                    }),
-                    detail: 'Write a review on the App Store',
-                  ),
-              ], indent: 38),
-            ),
-            if (d.online) ...[
-              gap,
-              group([
-                line(
-                  'Delete account',
-                  'AccountTab',
-                  () => go(c, const DeleteAccountPage(), 'deleteAccount'),
-                  detail: 'Review what will be removed and what stays.',
-                  danger: true,
-                ),
-              ]),
-            ],
+            ], indent: 38),
             const SizedBox(height: 28),
             primary(d.online ? 'Sign out' : 'Back to sign in', () async {
               if (!d.online ||
@@ -284,6 +199,127 @@ class Account extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AccountSettings extends StatelessWidget {
+  const _AccountSettings();
+
+  Widget _section(String title, List<Widget> rows, {double indent = 38}) =>
+      stackOf([
+        inset(Semantics(header: true, child: caption(title)), 6),
+        group(rows, indent: indent),
+      ], gap: 6);
+
+  @override
+  Widget build(BuildContext c) {
+    final d = watch(c);
+    final speed = (d.record['speed'] as num?)?.toDouble() ?? 1;
+    final loop = d.record['loop'] == true;
+    final hasWebsite = app(c).info['SITE_URL'] != null;
+    return Screen(
+      ListView(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+        children: [
+          if (d.online) ...[
+            _section('Privacy & ads', [
+              line(
+                'Privacy & safety',
+                'AccountTab',
+                () => go(c, const PrivacySafety()),
+                detail: 'Hidden shares and search history',
+              ),
+              line(
+                'Report an ad',
+                'Edit',
+                () => adReport(c, d),
+                detail: 'How ads are selected and how to report one',
+              ),
+              if (d.profile['privacy'] == true)
+                line(
+                  'Ad privacy options',
+                  'SheetMark',
+                  () => d.run(() => d.account('privacy')),
+                ),
+            ]),
+            gap,
+          ],
+          _section('Playback', [
+            line(
+              'Playback speed',
+              null,
+              () async {
+                final picked = await menu(c, 'Playback speed', [
+                  for (final v in [.75, 1, 1.25, 1.5, 2])
+                    Choice('$v', '$v×', null, selected: speed == v),
+                ]);
+                if (picked != null)
+                  await d.run(() => d.patch({'speed': double.parse(picked)}));
+              },
+              end: Text(
+                (speed == speed.toInt()
+                        ? speed.toInt().toString()
+                        : speed.toString()) +
+                    '×',
+                style: strong.copyWith(color: accent),
+              ),
+            ),
+            line(
+              'Repeat current file',
+              null,
+              () => d.run(() => d.patch({'loop': !loop})),
+              end: Semantics(checked: loop, child: dot(loop)),
+            ),
+          ], indent: 0),
+          gap,
+          FutureBuilder<bool>(
+            future: d.canRateApp,
+            builder: (context, snapshot) => _section('About Stow', [
+              line(
+                'Terms of Use',
+                'SheetMark',
+                () => go(c, const Policy('TERMS_URL')),
+              ),
+              line(
+                'Privacy Policy',
+                'SheetMark',
+                () => go(c, const Policy('PRIVACY_URL')),
+              ),
+              if (hasWebsite)
+                line(
+                  'Website',
+                  'Links',
+                  () => go(c, const Policy('SITE_URL')),
+                ),
+              if (snapshot.data == true)
+                line(
+                  'Rate Stow',
+                  'StarTab',
+                  () => d.run(() async {
+                    await d.api.call('writeReview');
+                  }),
+                  detail: 'Write a review on the App Store',
+                ),
+            ]),
+          ),
+          if (d.online) ...[
+            gap,
+            _section('Account', [
+              line(
+                'Delete account',
+                'AccountTab',
+                () => go(c, const DeleteAccountPage(), 'deleteAccount'),
+                detail: 'Review what will be removed and what stays.',
+                danger: true,
+              ),
+            ]),
+          ],
+        ],
+      ),
+      leading: 'Settings',
+      featured: true,
+      max: 620,
     );
   }
 }

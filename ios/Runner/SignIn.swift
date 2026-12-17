@@ -6,6 +6,7 @@ struct ShareLaunch {
     private(set) var id = 0
     private(set) var code: String?
     private var receivedScheme = false
+    var openedAtSignIn: Bool { code != nil && !receivedScheme }
 
     mutating func open(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "stow", url.host?.lowercased() == "open",

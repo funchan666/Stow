@@ -2,7 +2,23 @@ part of '../main.dart';
 
 const _automaticVideoPrompt = RouteSettings(name: 'incoming-video-prompt');
 
-void incoming(BuildContext c, String? source) {
+enum ShareOrigin {
+  link('Opened from a shared link.'),
+  signIn('Stow opened this share automatically at sign-in.'),
+  search('Found using your link or code.'),
+  collection('From a shared collection suggested by Stow.'),
+  own('You created this share.'),
+  folder('From a shared folder.');
+
+  const ShareOrigin(this.notice);
+  final String notice;
+}
+
+void incoming(
+  BuildContext c,
+  String? source, {
+  ShareOrigin origin = ShareOrigin.link,
+}) {
   if (source == null) {
     app(c).message('This item has no share code.');
     return;
@@ -11,20 +27,21 @@ void incoming(BuildContext c, String? source) {
     app(c).message('This share is hidden. Manage it in Privacy & safety.');
     return;
   }
-  Navigator.of(c).push(_IncomingRoute(source));
+  Navigator.of(c).push(_IncomingRoute(source, origin));
 }
 
 class _IncomingRoute extends CupertinoPageRoute<void> {
-  factory _IncomingRoute(String code, {int? delivery}) =>
-      _IncomingRoute._(code, delivery, GlobalKey<_IncomingState>());
+  factory _IncomingRoute(String code, ShareOrigin origin, {int? delivery}) =>
+      _IncomingRoute._(code, origin, delivery, GlobalKey<_IncomingState>());
 
-  _IncomingRoute._(this.code, this.delivery, this.pageKey)
+  _IncomingRoute._(this.code, this.origin, this.delivery, this.pageKey)
     : super(
         builder: (_) => Incoming(code, key: pageKey),
         settings: RouteSettings(name: 'incoming/$code'),
       );
 
   final String code;
+  ShareOrigin origin;
   final GlobalKey<_IncomingState> pageKey;
   int? delivery;
 }
@@ -82,7 +99,7 @@ class _LookupState extends State<Lookup> {
       }
       final source = matches.map((item) => item.source).toSet().singleOrNull;
       if (source == null) throw const Issue('Enter one shared link or code.');
-      incoming(context, source);
+      incoming(context, source, origin: ShareOrigin.search);
       query = null;
     } catch (e) {
       if (mounted && id == version) issue = explain(e);
@@ -180,6 +197,11 @@ class Incoming extends StatefulWidget {
 
 class _IncomingState extends State<Incoming> {
   late Desk d;
+  String? get originNotice {
+    final route = ModalRoute.of(context);
+    return route is _IncomingRoute ? route.origin.notice : null;
+  }
+
   bool loading = true, busy = false, grid = false;
   List<Entry> _items = [];
   Entry? root;
@@ -260,7 +282,7 @@ class _IncomingState extends State<Incoming> {
     if (loading || busy || !visible || d.safety.hides(e)) return;
     _offerSingleVideo = false;
     if (e.folder) {
-      incoming(context, e.source);
+      incoming(context, e.source, origin: ShareOrigin.folder);
       return;
     }
     try {
@@ -282,16 +304,18 @@ class _IncomingState extends State<Incoming> {
         return;
       }
       while (visible) {
+        final notice = automatic ? originNotice : null;
         final choice = await panel<String>(
           context,
           e.video ? 'Save to watch' : 'Save to open',
           (ctx) {
             final account = watch(ctx);
             return stackOf([
+              if (notice != null) Text(notice, style: accentLabel),
               fileSummary(ctx, e),
               Text(
                 e.video
-                    ? 'Save this video to My drive before you play it.'
+                    ? 'Save this video to My drive before streaming it.'
                     : 'Save this file to My drive to preview it.',
                 style: body.copyWith(color: muted),
               ),
@@ -466,6 +490,7 @@ class _IncomingState extends State<Incoming> {
       return Screen(centered(hiddenNotice(context)), leading: 'Shared files');
     }
     final files = this.files;
+    final notice = originNotice;
     final selected = files.where((e) => !excluded.contains(e.id)).toList();
     final singleVideo =
         files.length == 1 &&
@@ -493,6 +518,7 @@ class _IncomingState extends State<Incoming> {
         selected: (e) => !excluded.contains(e.id),
         refresh: load,
         headers: [
+          if (notice != null) Text(notice, style: accentLabel),
           if (singleVideo)
             Text('Save this video to My drive to watch it.', style: strong),
           if (files.isNotEmpty)

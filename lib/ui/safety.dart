@@ -27,6 +27,24 @@ class PrivacySafety extends StatelessWidget {
             ], gap: 6),
           ),
           gap,
+          inset(
+            stackOf([
+              Text('Where shared files come from', style: strong),
+              Text(
+                'Stow can suggest shared collections in Recents and open a '
+                'share automatically at sign-in. You can also open a link or '
+                'search for a share by code.',
+                style: small,
+              ),
+              Text(
+                'You choose what to save to My drive. Use the menu on a '
+                'share to hide it or save a report on this device.',
+                style: small,
+              ),
+            ], gap: 6),
+            8,
+          ),
+          gap,
           group([
             line(
               'Hidden shares',
@@ -158,7 +176,7 @@ Future<void> adReport(BuildContext c, Desk d) async {
 Widget sharedLine(BuildContext c, Desk d, Entry item) => fileLine(
   c,
   item,
-  () => incoming(c, item.source),
+  () => incoming(c, item.source, origin: ShareOrigin.collection),
   more: () => shareOptions(c, d, item),
 );
 

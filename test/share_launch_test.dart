@@ -40,6 +40,8 @@ void main() {
   Future<void> start(
     WidgetTester tester, {
     String? initial,
+    bool openedAtSignIn = false,
+    List<Map<String, Object>> collections = const [],
     bool waitingForAd = false,
     Future<void>? waitForDrive,
     bool free = false,
@@ -52,6 +54,8 @@ void main() {
       'rewardAvailable': rewardAvailable,
       'reward': 20,
       'plans': const [],
+      if (collections.isNotEmpty)
+        'collections': [for (final item in collections) item['landingPage']],
       if (free) 'member': false,
       if (waitingForAd) ...{'member': false, 'launchPending': true},
     };
@@ -80,7 +84,11 @@ void main() {
         case 'restore':
           return {
             'profile': session,
-            if (initial != null) 'link': delivery(1, initial),
+            if (initial != null)
+              'link': {
+                ...delivery(1, initial),
+                'openedAtSignIn': openedAtSignIn,
+              },
           };
         case 'workspace':
           return workspace;
@@ -133,7 +141,7 @@ void main() {
             if (waitForDrive != null) await waitForDrive;
             return {'list': drive, 'total': drive.length};
           }
-          if (args['route'] == 'land-page/info_by_links_list') return [];
+          if (args['route'] == 'land-page/info_by_links_list') return collections;
           if (args['route'] == 'resource/bind/preview') {
             return {'fileCount': 1, 'selectedBytes': selectedBytes};
           }
@@ -186,6 +194,27 @@ void main() {
     'fileSize': 100,
   };
 
+  testWidgets('a suggested collection is identified before and after opening', (tester) async {
+    await start(tester, collections: [clip]);
+    expect(find.text('Shared collections'), findsOneWidget);
+    expect(find.textContaining('Suggested by Stow'), findsOneWidget);
+    expect(requests, isEmpty);
+    detail = (_) async => clip;
+    await tester.tap(find.text('Clip'));
+    await tester.pumpAndSettle();
+    expect(requests, ['clip']);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('From a shared collection suggested by Stow.'),
+      ),
+      findsOneWidget,
+    );
+    expect(bindings, 0);
+    expect(find.byType(Preview), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('A submitted link opens the same share as a scheme and can be replayed from history', (tester) async {
     await start(tester);
     const raw = '  https://share.invalid/other?x=1+2&y=%2F#top  ';
@@ -196,7 +225,7 @@ void main() {
       ],
     };
     detail = (_) async => clip;
-    await tester.tap(find.text('Search files'));
+    await tester.tap(find.text('Find a share'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), raw);
     await tester.pumpAndSettle();
@@ -207,6 +236,13 @@ void main() {
     expect(requests, ['clip']);
     expect(find.byType(Incoming), findsOneWidget);
     expect(find.text('Save to watch'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Found using your link or code.'),
+      ),
+      findsOneWidget,
+    );
     expect(confirmations, isEmpty);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -228,7 +264,7 @@ void main() {
     searchReply = (query) async => query == 'old'
         ? await waiting.future
         : {'hasMore': false, 'list': []};
-    await tester.tap(find.text('Search files'));
+    await tester.tap(find.text('Find a share'));
     await tester.pumpAndSettle();
     for (final value in ['old', 'missing']) {
       await tester.enterText(find.byType(TextField), value);
@@ -271,6 +307,10 @@ void main() {
       await tester.tap(find.text('Recheck space'));
       await tester.pumpAndSettle();
       expect(find.text('Ready to save'), findsOneWidget);
+      expect(
+        find.text('You can save these files without a subscription.'),
+        findsOneWidget,
+      );
       expect(find.text('See Plus plans'), findsOneWidget);
       expect(find.text('Continue and save'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
@@ -756,11 +796,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Settings keeps account deletion behind a review page', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await start(tester);
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    final desk = watch(tester.element(find.byType(Account)));
+    expect(find.text('File transfers'), findsOneWidget);
+    expect(find.text('Privacy & safety'), findsNothing);
+    expect(find.text('Delete account'), findsNothing);
+    await tester.ensureVisible(find.text('Settings'));
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Privacy & safety'), findsOneWidget);
+    expect(find.text('Report an ad'), findsOneWidget);
+    expect(find.text('Ad privacy options'), findsNothing);
+    desk.update({...desk.profile, 'privacy': true});
+    await tester.pumpAndSettle();
+    expect(find.text('Ad privacy options'), findsOneWidget);
+    expect(find.text('Playback speed'), findsOneWidget);
+    expect(find.text('Repeat current file'), findsOneWidget);
+    expect(find.text('Terms of Use'), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    await tester.ensureVisible(find.text('Delete account'));
+    await tester.tap(find.text('Delete account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Before you delete'), findsOneWidget);
+    final back = find.byWidgetPredicate((w) => w is Press && w.label == 'Go back');
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('Privacy & safety'), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out'), findsOneWidget);
+    expect(desk.tab, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a shared link takes priority over an eligible guide', (tester) async {
     await start(tester, waitingForAd: true, initial: 'A');
     await finishLaunch(tester, newUser: true);
     expect(find.byType(Incoming), findsOneWidget);
     expect(find.byType(OfferPage), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the same share shows the current source after sign-in', (tester) async {
+    const notice = 'Stow opened this share automatically at sign-in.';
+    await start(tester, initial: 'A', openedAtSignIn: true);
+    expect(find.text(notice), findsOneWidget);
+    await open(tester, 2, 'A');
+    expect(find.text(notice), findsNothing);
+    expect(find.text('Opened from a shared link.'), findsOneWidget);
+    expect(find.byType(Incoming), findsOneWidget);
+    expect(requests, ['A', 'A']);
+    expect(confirmations, [1, 2]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -323,6 +323,17 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(registrationFlag(["createTime": 1_799_999_940], firstAccess: login), false)
     }
 
+    func testSiteNavigationStaysOnOfficialHTTPSHosts() throws {
+        for key in Setup.policyKeys {
+            XCTAssertTrue(SiteNavigation.allows(URL(string:Setup.value(key))))
+        }
+        for address in ["http://www.stow.lol/", "https://www.stow.lol.example.invalid/",
+                        "https://www.stow.lol@elsewhere.invalid/", "https://user@www.stow.lol/",
+                        "https://www.stow.lol:8443/", "https://elsewhere.invalid/"] {
+            XCTAssertFalse(SiteNavigation.allows(try XCTUnwrap(URL(string:address))))
+        }
+    }
+
     func testLinkValidation() {
         XCTAssertEqual(shortCode("abc-99"), "abc-99")
         XCTAssertNil(shortCode("../abc"))
@@ -336,6 +347,7 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(launch.open(url))
         launch.signedIn(["shortLink":"B"])
         XCTAssertEqual(launch.code,"A")
+        XCTAssertFalse(launch.openedAtSignIn)
         launch.shown(launch.id)
         launch.signedIn(["shortlink":"B"])
         XCTAssertNil(launch.code)
@@ -343,10 +355,12 @@ final class RunnerTests: XCTestCase {
         launch.endSession()
         launch.signedIn(["shortLink":NSNull(), "shortlink":"B"])
         XCTAssertEqual(launch.code,"B")
+        XCTAssertTrue(launch.openedAtSignIn)
         let fallback = launch.id
         XCTAssertTrue(launch.open(url))
         launch.shown(fallback)
         XCTAssertEqual(launch.code,"A")
+        XCTAssertFalse(launch.openedAtSignIn)
     }
 
     func testEveryOpenHasItsOwnDeliveryAndOnlyTheLatestCanBeCleared() throws {
@@ -372,6 +386,7 @@ final class RunnerTests: XCTestCase {
         launch.signedIn(["shortLink":"B"])
         launch.endSession(reconnecting:true)
         XCTAssertNil(launch.code)
+        XCTAssertFalse(launch.openedAtSignIn)
         let url = try XCTUnwrap(URL(string:"stow://open?link=A"))
         XCTAssertTrue(launch.open(url))
         launch.endSession(reconnecting:true)

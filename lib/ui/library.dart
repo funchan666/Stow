@@ -776,7 +776,13 @@ class _RecentsState extends State<Recents> {
       if (d.collectionIssue != null)
         failed(d.collectionIssue!, () => d.run(d.refreshHome)),
       if (collections.isNotEmpty) ...[
-        caption('Shared collections'),
+        stackOf([
+          caption('Shared collections'),
+          Text(
+            'Suggested by Stow. Save files to add them to My drive.',
+            style: small,
+          ),
+        ], gap: 4),
         group([
           for (final entry in collections) sharedLine(c, d, entry),
         ]),
@@ -801,7 +807,7 @@ class _RecentsState extends State<Recents> {
                 if (d.transfers.pending == 0)
                   tapIcon(
                     'Transfer',
-                    'Transfers',
+                    'File transfers',
                     () => go(c, const Transfers()),
                   ),
                 if (d.online)

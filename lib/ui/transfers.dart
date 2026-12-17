@@ -60,7 +60,7 @@ class _TransfersState extends State<Transfers> {
           : _queue(d, plus),
       featured: true,
       max: 670,
-      leading: offline ? 'Offline files' : 'Transfers',
+      leading: offline ? 'Offline files' : 'File transfers',
       actions: [
         link(
           offline ? 'Transfers' : 'Offline files',

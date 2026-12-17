@@ -16,7 +16,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 - **Files** 中的湖蓝松林文件夹打开 My drive，浅蓝月亮文件夹打开 On this device。通过中间加号或云盘目录的 Upload videos，可从 Photos 或 Files 多选视频，导入到本机后上传到根目录或当前自建目录。其他类型文件可通过 Import to this device 导入，再从本机目录用 Select 多选并上传。成功入队后打开 Transfers。
 - **下载** 在 My drive、已转存的分享列表或云盘预览页点 Download，文件会加入 Transfers。下载完成后点 Open 或从 Offline files 打开。普通视频优先下载原片并检查可播放性，可离线的 HLS 点播保存为本地清单和分片。旧副本播放失败时可点 Download again，重新核对云盘权限，下载成功后再替换。未转存或锁定的分享不能直接下载。
 - **Starred** 按账户保留收藏标识。可以查找、排序、切换列表与网格，用 To review 筛出尚未审阅的文件。目录多选可同时包含文件和文件夹，Review 只打开其中的文件。
-- **Account** 提供存储和套餐详情、播放速度、重复播放、协议与账户操作。可从 Account 或 Files 进入 Reviews 和 Transfers。
+- **Account** 保留会员、存储、Reviews、File transfers、Settings、退出登录和版本号。Settings 按隐私与广告、播放、关于和账户分组。可从 Account 或 Files 进入审阅与文件传输。
 - **预览** 下滑打开下一项，上滑返回上一项。长文档从左右边缘切换，视频底部保留进度条手势。也可点 Previous 和 Next。文件审阅支持 Keep、Revise 和 Hold。Save & review next 保存意见后跳到本组下一份可访问、未审阅的文件。Reviews 按当前筛选导出 CSV，选择 All 可导出全部。分享面板关闭后清理临时 CSV，分享原文件不会附带本机批注。
 - **批量审阅与交付** 在文件夹里用 Select 选多份文件，或在 Starred 用 Review 开始。每个本机工作区保留一个有序批次，复用每份文件已有的决定和备注。从 Recents 或 Files 可以继续下一份，按选择顺序只导出本批已有意见的 CSV。标为 Keep 的文件全部可访问、属于同一云盘目录且符合数量限制时，可以送入分享页预选。用户检查并点 Create link 后才创建链接。结束或替换批次只清掉选择，原有批注保留。
 - **修改清单** 在 Recents 用 Import to review 导入本机文件，或用 Start a review 按顺序选取最近文件。预览时选 Review file → Revise，填写修改要求并保存。可定位的音视频可附上当前时间点。回到 Change list 可点文字重看对应片段，勾选完成或在 Done 里重新打开。清单保存在当前工作区，不随上传或文件链接发送。分享时预览单个文件或当前批次的未完成要求，仅发送预览文字。普通备注仍随原有审阅 CSV 导出。
@@ -26,14 +26,18 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 首次打开工作区满 24 小时后，完成整批文件审阅回到结果页，或在 Transfers 看到全部任务成功结束，停留 2 秒可请求系统评分。继续操作、离开页面或进入后台会取消本次等待。本机各账户共用频率限制，同一版本最多请求一次，换版本也至少间隔 180 天。系统决定是否展示，Stow 不读取评分结果。
 
-正式商店安装且 StoreKit 能验证本应用的商店 ID 时，Account → Rate Stow 可直接打开 App Store 评论页。成功打开后也会抑制自动邀请。沙盒没有正式入口，TestFlight 不显示系统评分弹窗。
+正式商店安装且 StoreKit 能验证本应用的商店 ID 时，Account → Settings → Rate Stow 可直接打开 App Store 评论页。成功打开后也会抑制自动邀请。沙盒没有正式入口，TestFlight 不显示系统评分弹窗。
 
 ## 隐私与安全
 
-- **共享内容** 首页合集与分享接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。Account → Privacy & safety → Hidden shares 可查看、解除屏蔽或主动分享举报记录。分享标识可能授予访问权限。当前没有自动举报渠道或可靠的发布者标识。
-- **搜索** Paste 只填入文本。提交或点击历史记录时，原文及用户 ID 送到 search-check。命中后用返回的短码直接打开与 Scheme 相同的分享接收页。无匹配、已屏蔽或失败时留在搜索页。搜索历史默认开启，按账户在本机保留最近 15 条非空白提交，包括粘贴后提交的完整链接，重复搜索置顶。Account → Privacy & safety 可关闭或清空历史，保留之前明确关闭的设置。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
-- **账号注销** 在线账户从 Account → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/stow/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
-- **广告** 启动时更新同意状态，仅在 UMP 的 `canRequestAds` 允许请求、账号确认为免费且有匹配广告位时启动广告 SDK。若更新或表单出错，仍由 UMP 判断之前的选择是否有效。请求普通受众的非个性化广告，关闭发布商第一方标识、SDK 自动崩溃上报和启动时的中介初始化。Account → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
+- **分享来源** 登录后的 Recents 会按 `getV2.lcList.us` 返回的短码显示 Shared collections，并标明内容来自 Stow 推荐。Find a share 用于查询分享链接或短码。通过 Scheme 打开时优先承接该链接，没有 Scheme 时登录响应也可能自动打开分享。分享页和自动出现的单视频转存提示都标注实际入口。同一分享再次打开时更新来源。打开分享本身不会把文件加入 My drive。
+- **保存与播放** 未转存的视频需要先保存，已保存且通过访问检查的视频支持在线播放。免费空间足够时，Continue and save 可直接继续，无需订阅。看广告获得的是临时云空间。File transfers 仅管理文件上传和下载。
+- **网页** 官网和协议页只在应用内展示配置的 HTTPS 站点及官网根域名。用户主动点按的站外 HTTPS 链接交给系统打开，站外自动跳转会被拦截。该限制独立于网盘接口、文件播放和预签名上传。
+
+- **共享内容** 首页合集与分享接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。Account → Settings → Privacy & safety → Hidden shares 可查看、解除屏蔽或主动分享举报记录。分享标识可能授予访问权限。当前没有自动举报渠道或可靠的发布者标识。
+- **搜索** Paste 只填入文本。提交或点击历史记录时，原文及用户 ID 送到 search-check。命中后用返回的短码直接打开与 Scheme 相同的分享接收页。无匹配、已屏蔽或失败时留在搜索页。搜索历史默认开启，按账户在本机保留最近 15 条非空白提交，包括粘贴后提交的完整链接，重复搜索置顶。Account → Settings → Privacy & safety 可关闭或清空历史，保留之前明确关闭的设置。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
+- **账号注销** 在线账户从 Account → Settings → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/stow/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
+- **广告** 启动时更新同意状态，仅在 UMP 的 `canRequestAds` 允许请求、账号确认为免费且有匹配广告位时启动广告 SDK。若更新或表单出错，仍由 UMP 判断之前的选择是否有效。请求普通受众的非个性化广告，关闭发布商第一方标识、SDK 自动崩溃上报和启动时的中介初始化。Account → Settings → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
 
 清理活动并退出或注销会结束当前审阅批次。注销成功还会清除本机缓存的分享地址与待转存记录。账号服务保留的分享链接是否可用仍由服务端决定。
 
@@ -84,7 +88,7 @@ Transfers 为前台串行队列。中断任务等待手动重试，分片中断�
 - [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
 - [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。
-- Account 提供[官网](https://www.stow.lol)、[隐私政策](https://www.stow.lol/privacy-policy/index.html)和[用户协议](https://www.stow.lol/terms-of-service/index.html)。登录页和订阅页共用同一组协议地址。
+- Account → Settings → About Stow 提供[官网](https://www.stow.lol)、[隐私政策](https://www.stow.lol/privacy-policy/index.html)和[用户协议](https://www.stow.lol/terms-of-service/index.html)。登录页和订阅页共用同一组协议地址。
 - [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。iOS 27.1 起可读取新的容器区域，早期系统沿用普通安全区。
 
 ## 测试用例

@@ -16,7 +16,7 @@ List<Widget> _spaceUpgrades(BuildContext c, Desk d) {
     _plusBenefits(),
     primary('See Plus plans', () => Navigator.pop(c, 'plus')),
     if (d.profile['rewardsExhausted'] == true)
-      Text('Daily ad rewards used. Try again after 04:00 UTC.', style: small)
+      Text('Daily storage rewards used. Try again after 04:00 UTC.', style: small)
     else if (d.profile['rewardAvailable'] == true && reward > 0) ...[
       primary(
         'Watch an ad for ${bytes(reward)}',
@@ -24,7 +24,7 @@ List<Widget> _spaceUpgrades(BuildContext c, Desk d) {
         secondary: true,
       ),
       Text(
-        'Temporary space resets at 04:00 UTC.',
+        'The extra storage expires at 04:00 UTC.',
         textAlign: TextAlign.center,
         style: small,
       ),
@@ -66,15 +66,17 @@ Widget _spaceOptions(
       if (!free) Text('Free up space or select fewer files.', style: small),
       link('Recheck space', () => Navigator.pop(c, 'retry')),
     ] else ...[
+      if (free && !uploading)
+        Text('You can save these files without a subscription.', style: small),
+      primary('Continue and $action', onContinue),
       if (free && !uploading) ...[
         _plusBenefits(),
-        primary('See Plus plans', () => Navigator.pop(c, 'plus')),
+        primary(
+          'See Plus plans',
+          () => Navigator.pop(c, 'plus'),
+          secondary: true,
+        ),
       ],
-      primary(
-        'Continue and $action',
-        onContinue,
-        secondary: free && !uploading,
-      ),
     ],
     link('Cancel', () => Navigator.pop(c)),
   ], gap: 12);
