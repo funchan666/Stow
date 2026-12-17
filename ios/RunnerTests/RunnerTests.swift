@@ -4,6 +4,37 @@ import PhotosUI
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+    func testSwitchingFromWeeklyToMonthlyDoesNotRequireManagingSubscriptions() {
+        let plan = Plan(id:"monthly",orderValue:"",title:"Monthly")
+        XCTAssertTrue(plan.canSubscribe(held:[],next:[]))
+        XCTAssertTrue(plan.canSubscribe(held:["weekly"],next:[]))
+        XCTAssertFalse(plan.canSubscribe(held:["monthly"],next:[]))
+        XCTAssertFalse(plan.canSubscribe(held:["weekly"],next:["monthly"]))
+    }
+
+    func testPlanChangeOnlyConfirmsTheTransactionForTheNewOrder() {
+        let token = UUID()
+        let binding = ReceiptBinding(uuid:token, owner:"owner", product:"monthly", purchase:"order", sandbox:true)
+        XCTAssertFalse(binding.matches(productID:"weekly",token:UUID()))
+        XCTAssertFalse(binding.matches(productID:"weekly",token:token))
+        XCTAssertFalse(binding.matches(productID:"monthly",token:nil))
+        XCTAssertFalse(binding.matches(productID:"monthly",token:UUID()))
+        XCTAssertTrue(binding.matches(productID:"monthly",token:token))
+    }
+
+    func testOnlyTheLatestOrderOrExplicitRestoreCanReportStatus() {
+        let earlier = UUID(), latest = UUID()
+        let automatic = CheckoutSource.automatic
+        XCTAssertFalse(automatic.canReport(token:nil,latestOrder:nil))
+        XCTAssertFalse(automatic.canReport(token:earlier,latestOrder:nil))
+        XCTAssertFalse(automatic.canReport(token:earlier,latestOrder:latest))
+        XCTAssertTrue(automatic.canReport(token:latest,latestOrder:latest))
+        XCTAssertFalse(CheckoutSource.purchase.canReport(token:earlier,latestOrder:latest))
+        XCTAssertTrue(CheckoutSource.purchase.canReport(token:latest,latestOrder:latest))
+        XCTAssertTrue(CheckoutSource.restore.canReport(token:earlier,latestOrder:nil))
+        XCTAssertTrue(CheckoutSource.entitlement.canReport(token:nil,latestOrder:nil))
+    }
+
     func testOfflineVideoMatchesFileContentsEvenWithIncorrectSuffix() throws {
         let file = URL.temporaryDirectory.appending(path:UUID().uuidString + ".bin")
         defer { try? FileManager.default.removeItem(at:file) }
