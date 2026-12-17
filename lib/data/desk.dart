@@ -463,6 +463,13 @@ class Desk extends ChangeNotifier {
         item.cover = old?.cover;
     }
     final index = {for (final e in items) e.node!: e};
+    final created = inventory[createdFolderId];
+    if (created != null &&
+        (created.parent == 0 || index[created.parent]?.personal == true)) {
+      // The first read may still be serving the pre-create listing.
+      index.putIfAbsent(created.node!, () => created);
+    }
+    createdFolderId = null;
     if (items.any((e) => !e.folder && e.size == null)) _restoreFileSizes(index);
     inventory = index;
     verified = true;
@@ -642,6 +649,7 @@ class Desk extends ChangeNotifier {
       await reload();
     }
     checkTarget(parent);
+    if (kDebugMode) debugPrint('StowFolder POST resource/folder');
     final result = await api.post('resource/folder', {
       'parentId': parent,
       'name': name,
@@ -663,16 +671,23 @@ class Desk extends ChangeNotifier {
         }
       }
     }
-    if (folder == null || !folder.personal || folder.parent != parent) {
+    if (folder == null ||
+        folder.node != id ||
+        !folder.personal ||
+        folder.parent != parent) {
+      if (kDebugMode) debugPrint('StowFolder could not verify response');
       invalidate();
-      throw const Issue('Couldn’t confirm the new folder. Check My drive before trying again.');
+      throw const Issue(
+        'Couldn’t confirm the new folder. Check My drive before trying again.',
+      );
     }
     // A confirmed empty personal folder changes no byte totals. Supersede
     // older reads without making this write depend on a full drive refresh.
     _advanceDrive(createdFolder: folder.node);
     inventory = {...inventory, folder.node!: folder};
+    if (kDebugMode) debugPrint('StowFolder creation confirmed');
     changed();
-    message('Folder created in ${path(parent)}');
+    message(parent == 0 ? 'Folder created in My drive' : 'Folder created');
   }
 
   Future<void> change(

@@ -12,15 +12,66 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(frequency.allows(3, minutes:2, now:now))
         frequency.record(3, at:now)
         let restored = AdFrequency(accountKey:"first", defaults:defaults)
-        for minutes: Int64? in [nil, 0, 2] {
-            XCTAssertFalse(restored.allows(3, minutes:minutes, now:now.addingTimeInterval(119)))
-            XCTAssertTrue(restored.allows(3, minutes:minutes, now:now.addingTimeInterval(120)))
+        for minutes: Int64? in [nil, 0] {
+            XCTAssertTrue(restored.allows(3, minutes:minutes, now:now))
         }
+        XCTAssertFalse(restored.allows(3, minutes:2, now:now.addingTimeInterval(119)))
+        XCTAssertTrue(restored.allows(3, minutes:2, now:now.addingTimeInterval(120)))
         XCTAssertFalse(restored.allows(3, minutes:5, now:now.addingTimeInterval(299)))
         XCTAssertTrue(restored.allows(3, minutes:5, now:now.addingTimeInterval(300)))
         XCTAssertTrue(restored.allows(5, minutes:2, now:now))
         let other = AdFrequency(accountKey:"second", defaults:defaults)
         XCTAssertTrue(other.allows(3, minutes:2, now:now))
+    }
+
+    func testSampleAppUsesOfficialUnitsEvenWithoutAnAdList() {
+        let sample = GooglePlacements(nil, appID:GooglePlacements.sampleAppID)
+        XCTAssertTrue(sample.usesSampleUnits)
+        XCTAssertEqual(sample.units[1]?.id, "ca-app-pub-3940256099942544/5575463023")
+        XCTAssertEqual(sample.units[3]?.id, "ca-app-pub-3940256099942544/4411468910")
+        XCTAssertEqual(sample.units[5]?.id, "ca-app-pub-3940256099942544/1712485313")
+        XCTAssertEqual(sample.units[3]?.minutes, 0)
+        let rows: [Map] = [
+            ["adType":1, "displayInterval":20],
+            ["adType":"3", "displayInterval":"2", "advertiser":"google",
+             "config":["appId":"ca-app-pub-123~456", "adUnitId":"ca-app-pub-123/789"]]
+        ]
+        let configured = GooglePlacements(rows, appID:GooglePlacements.sampleAppID)
+        XCTAssertEqual(configured.units[3]?.id, sample.units[3]?.id)
+        XCTAssertEqual(configured.units[3]?.minutes, 2)
+        XCTAssertEqual(configured.units[1]?.minutes, 20)
+        let live = GooglePlacements(rows, appID:"ca-app-pub-123~456")
+        XCTAssertFalse(live.usesSampleUnits)
+        XCTAssertEqual(live.units[3]?.id, "ca-app-pub-123/789")
+        XCTAssertNil(live.units[1])
+        XCTAssertTrue(GooglePlacements(nil, appID:"ca-app-pub-123~456").units.isEmpty)
+    }
+
+    func testInterstitialUsesOnlyMatchingGooglePlacementAndItsOwnInterval() throws {
+        let app = "ca-app-pub-123~456"
+        let unit = "ca-app-pub-123/789"
+        let config: Map = ["appId":app, "adUnitId":unit]
+        var row: Map = ["adType":"3", "advertiser":" Google ", "config":config]
+        let other: Map = ["adType":1, "advertiser":"google", "displayInterval":20, "config":config]
+        func placement() throws -> GooglePlacements.Unit {
+            let parsed = GooglePlacements([NSNull(), other, row] as [Any], appID:app)
+            return try XCTUnwrap(parsed.units[3])
+        }
+        XCTAssertEqual(try placement().id, unit)
+        XCTAssertEqual(try placement().minutes, 0)
+        row["displayInterval"] = NSNull()
+        XCTAssertEqual(try placement().minutes, 0)
+        row["displayInterval"] = "bad"
+        XCTAssertEqual(try placement().minutes, 0)
+        row["displayInterval"] = 0
+        XCTAssertEqual(try placement().minutes, 0)
+        row["displayInterval"] = "2"
+        row["config"] = String(decoding:try JSONSerialization.data(withJSONObject:config), as:UTF8.self)
+        XCTAssertEqual(try placement().minutes, 2)
+        XCTAssertNil(GooglePlacements([other], appID:app).units[3])
+        XCTAssertNil(GooglePlacements([row], appID:"ca-app-pub-123~999").units[3])
+        row["config"] = ["appId":app, "adUnitId":"ca-app-pub-999/789"]
+        XCTAssertNil(GooglePlacements([row], appID:app).units[3])
     }
 
     func testRatingRequestsRespectFirstUseVersionAndCooldown() throws {

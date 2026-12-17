@@ -511,7 +511,13 @@ Future<void> addFiles(BuildContext context) async {
       : 'import';
   if (!context.mounted || choose == null || !d.active) return;
   if (choose == 'folder') {
-    await editName(context, d, parent: 0);
+    final created = await editName(context, d, parent: 0);
+    if (created &&
+        context.mounted &&
+        d.active &&
+        ModalRoute.isCurrentOf(context) == true) {
+      await go(context, const Browser(parent: 0, title: 'My drive'));
+    }
     return;
   }
   await pickFiles(context, d, target: choose == 'upload' ? 0 : null);

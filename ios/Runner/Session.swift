@@ -81,7 +81,13 @@ struct Limits {
     let root: URL
     var online: Bool { api.identity != nil && api.active }
     var newUser: Bool?
-    var remote: Map = [:]
+    private static let adAppID = Bundle.main.object(forInfoDictionaryKey:"GADApplicationIdentifier") as? String
+    private(set) var placements = GooglePlacements(nil, appID:Session.adAppID)
+    var remote: Map = [:] {
+        didSet {
+            placements = GooglePlacements(remote["adList"], appID:Self.adAppID)
+        }
+    }
     var limits = Limits([:])
     var membership: Date?
     var member: Bool? { membership.map { $0 > Date() } }

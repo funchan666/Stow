@@ -7,6 +7,79 @@ enum InterstitialTrigger: String {
     case saved, videoPlay, folderReturn
 }
 
+struct GooglePlacements {
+    // https://developers.google.com/admob/ios/test-ads
+    // Select by the build's AdMob app ID, never by a remote flag or build mode.
+    static let sampleAppID = "ca-app-pub-3940256099942544~1458002511"
+    private static let sampleUnits = [
+        1: "ca-app-pub-3940256099942544/5575463023",
+        3: "ca-app-pub-3940256099942544/4411468910",
+        5: "ca-app-pub-3940256099942544/1712485313"
+    ]
+
+    struct Unit {
+        let id: String
+        let minutes: Int64
+    }
+
+    let usesSampleUnits: Bool
+    private(set) var units: [Int:Unit] = [:]
+    private(set) var interstitialIssue = "missing adType 3"
+
+    init(_ list: Any?, appID: String?) {
+        usesSampleUnits = appID == Self.sampleAppID
+        let rows = (list as? [Any])?.compactMap { $0 as? Map } ?? []
+        if usesSampleUnits {
+            // The sandbox needs no remote IDs. Keep per-format timing even
+            // when the server supplies only adType and displayInterval.
+            for (type, id) in Self.sampleUnits {
+                let row = rows.first { number($0["adType"]) == Int64(type) }
+                units[type] = Unit(id:id, minutes:number(row?["displayInterval"]) ?? 0)
+            }
+            return
+        }
+        guard !rows.isEmpty else {
+            interstitialIssue = "getV2 adList unavailable"
+            return
+        }
+        guard let appID, let publisher = appID.components(separatedBy:"~").first,
+              appID.range(of:"^ca-app-pub-[0-9]+~[0-9]+$", options:.regularExpression) != nil else {
+            interstitialIssue = "invalid GADApplicationIdentifier"
+            return
+        }
+        // Parse rows independently. A malformed slot must not disable the other formats.
+        for row in rows {
+            guard let rawType = number(row["adType"]), let type = Int(exactly:rawType),
+                  [1, 3, 5].contains(type), units[type] == nil else { continue }
+            func reject(_ reason: String) {
+                if type == 3 { interstitialIssue = reason }
+            }
+            guard Self.string(row["advertiser"])?.lowercased() == "google" else {
+                reject("adType 3 is not Google")
+                continue
+            }
+            var config = row["config"] as? Map
+            if let json = row["config"] as? String {
+                config = (try? JSONSerialization.jsonObject(with:Data(json.utf8))) as? Map
+            }
+            guard let config, Self.string(config["appId"]) == appID else {
+                reject("adType 3 appId missing or mismatched")
+                continue
+            }
+            guard let id = Self.string(config["adUnitId"]), id.hasPrefix(publisher + "/"),
+                  id.range(of:"^ca-app-pub-[0-9]+/[0-9]+$", options:.regularExpression) != nil else {
+                reject("adType 3 invalid unit or publisher")
+                continue
+            }
+            units[type] = Unit(id:id, minutes:number(row["displayInterval"]) ?? 0)
+        }
+    }
+
+    private static func string(_ value: Any?) -> String? {
+        (value as? String)?.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+}
+
 // A single last impression per account and format, independent of the trigger.
 struct AdFrequency {
     let accountKey: String
@@ -15,10 +88,10 @@ struct AdFrequency {
     private func key(_ type: Int) -> String { accountKey + ".lastAd.\(type)" }
 
     func allows(_ type: Int, minutes: Int64?, now: Date = Date()) -> Bool {
-        guard type != 5, let last = defaults.object(forKey:key(type)) as? Double else { return true }
-        let configured = minutes ?? 0
-        let interval = type == 3 && configured <= 0 ? 2 : configured
-        return now.timeIntervalSince1970 - last >= Double(interval) * 60
+        // Only a positive interval from getV2 enables a cooldown.
+        guard type != 5, let minutes, minutes > 0,
+              let last = defaults.object(forKey:key(type)) as? Double else { return true }
+        return now.timeIntervalSince1970 - last >= Double(minutes) * 60
     }
 
     func record(_ type: Int, at date: Date) {
@@ -58,21 +131,11 @@ struct AdFrequency {
         frequency = AdFrequency(accountKey:desk.key)
         super.init()
     }
-    private func placement(_ type: Int) -> (id: String, minutes: Int64?)? {
-        guard let desk, desk.online, desk.member == false,
-              let app = Bundle.main.object(forInfoDictionaryKey:"GADApplicationIdentifier") as? String,
-              let publisher = app.components(separatedBy:"~").first,
-              let ads = desk.remote["adList"] as? [Map] else { return nil }
-        for placement in ads {
-            guard number(placement["adType"]) == Int64(type), str(placement["advertiser"])?.lowercased() == "google",
-                  let unit = placement["config"] as? Map, str(unit["appId"]) == app,
-                  let id = str(unit["adUnitId"]), id.hasPrefix(publisher+"/"),
-                  id.range(of:"^ca-app-pub-[0-9]+/[0-9]+$",options:.regularExpression) != nil else { continue }
-            return (id, number(placement["displayInterval"]))
-        }
-        return nil
+    private func placement(_ type: Int) -> GooglePlacements.Unit? {
+        guard let desk, desk.online, desk.member == false else { return nil }
+        return desk.placements.units[type]
     }
-    private func eligible(_ type: Int) -> (id: String, minutes: Int64?)? {
+    private func eligible(_ type: Int) -> GooglePlacements.Unit? {
         guard ready, !changingPrivacy, consentChecked, ConsentInformation.shared.canRequestAds else { return nil }
         return placement(type)
     }
@@ -104,16 +167,29 @@ struct AdFrequency {
         do {
             try await (consentUpdate ?? updateConsentInfo()).value
             try desk.api.check()
-            guard let controller = account?.presenter else { return }
+            guard let controller = account?.presenter else { throw CancellationError() }
             try await ConsentForm.loadAndPresentIfRequired(from:controller)
             try desk.api.check()
-            consentChecked = true
-        } catch { consentChecked = false }
+        } catch {
+            guard desk.online, !Task.isCancelled else { return }
+            interstitialLog.notice("UMP update or form failed, code \((error as NSError).code, privacy: .public)")
+        }
+        // UMP may retain a valid decision after a transient update/form error.
+        // Only the SDK's live permission may authorize a request.
+        consentChecked = ConsentInformation.shared.canRequestAds
         await refreshEligibility()
     }
     func refreshEligibility() async {
         defer { if !changingPrivacy { preloadInterstitial() } }
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+        if let desk, desk.online, desk.member == false {
+            if let unit = placement(3) {
+                let source = desk.placements.usesSampleUnits ? "Google demo" : "getV2"
+                interstitialLog.notice("adType 3: \(source, privacy: .public), interval \(unit.minutes, privacy: .public) min")
+            } else {
+                interstitialLog.notice("No interstitial: \(desk.placements.interstitialIssue, privacy: .public)")
+            }
+        }
         // Keep privacy choices available even when there is no eligible placement.
         guard let desk, consentChecked, [1, 3, 5].contains(where: { placement($0) != nil }),
               ConsentInformation.shared.canRequestAds else {
@@ -139,6 +215,7 @@ struct AdFrequency {
         defer { changingPrivacy = false; preloadInterstitial() }
         do { try await ConsentForm.presentPrivacyOptionsForm(from:controller) }
         catch { desk?.report(error) }
+        consentChecked = ConsentInformation.shared.canRequestAds
         await refreshEligibility()
     }
     private func discardInterstitial() {
@@ -159,7 +236,7 @@ struct AdFrequency {
         }
         if let cached, cached.expires > Date() { return }
         cached = nil
-        guard preload == nil, Date() >= retryAfter, !(presenting && slot == 3),
+        guard preload == nil, Date() >= retryAfter,
               account?.window?.windowScene?.activationState == .foregroundActive else { return }
         // Cooldown applies to impressions, not to loading the next ad.
         preload = Task { @MainActor [weak self] in
@@ -174,12 +251,12 @@ struct AdFrequency {
                 self.preload = nil
                 guard self.eligible(3)?.id == id else { return }
                 self.cached = (item, Date().addingTimeInterval(3600))
-                self.interstitialLog.info("Ad cached")
+                self.interstitialLog.notice("Ad cached")
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.preload = nil
                 self.retryAfter = Date().addingTimeInterval(60)
-                self.interstitialLog.notice("Preload failed, code \((error as NSError).code)")
+                self.interstitialLog.notice("Preload failed, code \((error as NSError).code, privacy: .public)")
             }
         }
     }
@@ -190,11 +267,20 @@ struct AdFrequency {
         guard !launchPending, !presenting, !loading else { skip("another ad is active"); return }
         defer { preloadInterstitial() }
         guard let desk, desk.online, desk.member == false else { skip("account ineligible"); return }
-        guard let unit = placement(3) else { skip("missing or mismatched Google adType 3"); return }
-        guard eligible(3) != nil else { skip("consent or SDK unavailable"); return }
-        guard frequency.allows(3, minutes:unit.minutes) else { skip("display interval"); return }
+        guard let unit = placement(3) else { skip(desk.placements.interstitialIssue); return }
+        guard !changingPrivacy, consentChecked, ConsentInformation.shared.canRequestAds else {
+            skip("UMP permission unavailable")
+            return
+        }
+        guard ready else { skip("SDK not ready"); return }
+        guard frequency.allows(3, minutes:unit.minutes) else {
+            skip("display interval \(unit.minutes) min")
+            return
+        }
         guard interstitialUnit == unit.id, let cached, cached.expires > Date() else {
-            skip("no preloaded ad")
+            if preload != nil { skip("still preloading") }
+            else if Date() < retryAfter { skip("previous preload failed") }
+            else { skip("no preloaded ad") }
             return
         }
         guard let account, account.desk === desk, !account.deletingAccount,
@@ -369,7 +455,12 @@ struct AdFrequency {
         let now = Date()
         frequency.record(slot, at:now)
         if slot == 1 { launchLog.info("App open impression recorded") }
-        if slot == 3 { interstitialLog.notice("Impression recorded") }
+        if slot == 3 {
+            interstitialLog.notice("Impression recorded")
+            // Start warming one replacement now. It still needs a new user
+            // action and a fresh frequency check before it can be presented.
+            preloadInterstitial()
+        }
         var info: Map = ["format":slot == 1 ? "App open" : slot == 3 ? "Interstitial" : "Rewarded",
                          "date":ISO8601DateFormatter().string(from:now)]
         info["responseID"] = responseID

@@ -286,28 +286,21 @@ class TransferQueue {
     return rate;
   }
 
-  void _allow(Entry e, int parent) {
+  void _checkUploadFile(Entry e) {
     if (!e.device || e.folder)
       throw const Issue('Select a file on this device.');
-    desk.checkTarget(parent);
     final size = e.size ?? (throw Issue.invalid);
     MultipartUpload.partSize(size);
     _rateFor(size);
-    if (size > _available) throw Issue.space;
   }
 
-  Future<void> upload(List<Entry> files, int parent, {Transfer? retry}) async {
+  // Both the capacity sheet and enqueue use the same selection and reservations.
+  ({List<Entry> fresh, int total, int queuedBytes, int available}) uploadPlan(
+    List<Entry> files,
+    int parent,
+  ) {
     if (files.isEmpty) throw const Issue('Select files to upload.');
-    await _refreshForUpload();
-    for (final file in files) {
-      _allow(file, parent);
-      if (!desk.devices.any(
-            (e) => e.starKey == file.starKey && e.size == file.size,
-          ) ||
-          !await desk.localFile(file).exists()) {
-        throw const Issue('The local file has changed. Select it again.');
-      }
-    }
+    desk.checkTarget(parent);
     final queued = jobs.where((t) => t.pending && t.uploading).toList();
     final unique = <String>{};
     final fresh = files
@@ -319,18 +312,39 @@ class TransferQueue {
         .toList();
     if (fresh.isEmpty)
       throw const Issue('These files are already in Transfers.');
-    final need = sumBytes([
-      ...queued.map((t) => t.item.size),
-      ...fresh.map((e) => e.size),
-    ]);
-    if (need > _available)
-      throw UploadRestriction(
-        'Uploads need ' + bytes(need) + ' including queued files.',
-      );
+    for (final file in fresh) {
+      _checkUploadFile(file);
+    }
+    final queuedBytes = sumBytes(queued.map((t) => t.item.size));
+    return (
+      fresh: fresh,
+      total: sumBytes([queuedBytes, ...fresh.map((e) => e.size)]),
+      queuedBytes: queuedBytes,
+      available: _available,
+    );
+  }
+
+  Future<void> upload(List<Entry> files, int parent, {Transfer? retry}) async {
+    if (files.isEmpty) throw const Issue('Select files to upload.');
+    await _refreshForUpload();
+    final plan = uploadPlan(files, parent);
+    if (plan.total > plan.available) throw Issue.space;
+    for (final file in plan.fresh) {
+      if (!desk.devices.any(
+            (e) => e.starKey == file.starKey && e.size == file.size,
+          ) ||
+          !await desk.localFile(file).exists()) {
+        throw const Issue('The local file has changed. Select it again.');
+      }
+    }
+    desk.api.check();
+    // The queue can advance during the file checks. Reserve only verified files.
+    final current = uploadPlan(plan.fresh, parent);
+    if (current.total > current.available) throw Issue.space;
     if (retry != null) {
       _reset(retry);
     } else {
-      jobs.addAll(fresh.map((e) => Transfer(e, true, parent)));
+      jobs.addAll(current.fresh.map((e) => Transfer(e, true, parent)));
     }
     await _schedule();
     desk.message('Added to transfers');
@@ -492,7 +506,9 @@ class TransferQueue {
     }
     Future<void> preflight() async {
       await _refreshForUpload(job);
-      _allow(e, job.target);
+      desk.checkTarget(job.target);
+      _checkUploadFile(e);
+      if (e.size! > _available) throw Issue.space;
     }
 
     await preflight();

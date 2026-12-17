@@ -1,16 +1,17 @@
 part of '../main.dart';
 
-Future<void> editName(
+Future<bool> editName(
   BuildContext context,
   Desk d, {
   Entry? item,
   int parent = 0,
 }) async {
-  await panel<void>(
+  final saved = await panel<bool>(
     context,
     item == null ? 'New folder' : 'Rename',
     (c) => _NameForm(d, item, parent),
   );
+  return saved == true;
 }
 
 class _NameForm extends StatefulWidget {
@@ -34,6 +35,7 @@ class _NameFormState extends State<_NameForm> {
 
   Future<void> submit() async {
     if (working || name.text.trim().isEmpty) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       working = true;
       issue = null;
@@ -45,7 +47,9 @@ class _NameFormState extends State<_NameForm> {
         parent: widget.parent,
         item: widget.item,
       );
-      if (mounted) Navigator.pop(context);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted)
         setState(() {
@@ -59,12 +63,15 @@ class _NameFormState extends State<_NameForm> {
   Widget build(BuildContext c) => stackOf([
     if (widget.item == null)
       Text(widget.desk.path(widget.parent), style: small),
-    field(
-      name,
-      'Name',
-      focus: true,
-      submit: (_) => submit(),
-      onChanged: (_) => setState(() => issue = null),
+    AbsorbPointer(
+      absorbing: working,
+      child: field(
+        name,
+        'Name',
+        focus: true,
+        submit: (_) => submit(),
+        onChanged: (_) => setState(() => issue = null),
+      ),
     ),
     if (issue != null) Text(issue!, style: small.copyWith(color: risk)),
     primary(
@@ -383,10 +390,20 @@ class _BrowserState extends State<Browser> {
     super.didChangeDependencies();
     d = watch(context);
     if (!local && d.revision != revision) {
+      final version = d.revision;
       loading = true;
-      revision = d.revision;
+      revision = version;
+      request++;
+      final created = d.inventory[d.createdFolderId];
+      final showFirst =
+          created != null &&
+              created.parent == widget.parent &&
+              filter.text.trim().isEmpty
+          ? created
+          : null;
+      if (showFirst != null) entries = _withFolderFirst(entries, showFirst);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) load();
+        if (mounted && version == d.revision) load(showFirst: showFirst);
       });
     }
   }
@@ -398,7 +415,12 @@ class _BrowserState extends State<Browser> {
     super.dispose();
   }
 
-  Future<void> load() async {
+  List<Entry> _withFolderFirst(List<Entry> files, Entry folder) => [
+    files.where((e) => e.id == folder.id).firstOrNull ?? folder,
+    ...files.where((e) => e.id != folder.id),
+  ];
+
+  Future<void> load({Entry? showFirst}) async {
     if (local) {
       await d.reloadLocal();
       return;
@@ -414,11 +436,19 @@ class _BrowserState extends State<Browser> {
         keyword: query.isEmpty ? null : query,
       );
       if (!mounted || id != request) return;
-      entries = items;
-      selected.removeWhere((id) => !items.any((e) => e.id == id));
+      // The first page can lag behind the confirmed create response. A
+      // subsequent manual refresh uses the server list without this hint.
+      entries = showFirst != null && query.isEmpty
+          ? _withFolderFirst(items, showFirst)
+          : items;
+      selected.removeWhere((id) => !entries.any((e) => e.id == id));
       await d.reload();
     } catch (e) {
-      if (mounted && id == request) issue = explain(e);
+      if (mounted && id == request) {
+        issue = showFirst == null
+            ? explain(e)
+            : 'Folder created. Couldn’t refresh the rest of this folder.';
+      }
     } finally {
       if (mounted && id == request) setState(() => loading = false);
     }

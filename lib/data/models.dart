@@ -258,7 +258,7 @@ class Entry {
         text(raw['folderName']) ??
         text(extra['channelName']);
     if (node == 0 || key == null || (name == null && !hit)) throw Issue.invalid;
-    if (name == 'ROOT') name = text(raw['folderName']);
+    if (!cloud && name == 'ROOT') name = text(raw['folderName']);
     final addresses = [
       'originUrl',
       'fileUrl',

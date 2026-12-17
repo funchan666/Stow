@@ -612,6 +612,88 @@ void driveContract() {
   }
 
   test(
+    'New personal folders use the actual parent and survive a stale read',
+    () async {
+      setUpDrive();
+      final posts = <Json>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = mapOf(call.arguments);
+        if (args['route'] == 'resource/tree/page') {
+          return {'list': [], 'total': 0};
+        }
+        expect(args['route'], 'resource/folder');
+        expect(args['method'], 'POST');
+        final body = mapOf(args['body']);
+        posts.add(body);
+        return {
+          ...body,
+          'id': posts.length == 1 ? '$largeId' : 22,
+          'isFolder': true,
+          'flowNetDiskId': null,
+          'externalLinks': null,
+          'fileSize': null,
+          'customName': null,
+          'childrenSyncStatus': 2,
+        };
+      });
+      await desk.reload();
+      await desk.change('folder', title: '  ROOT  ');
+      expect(desk.inventory[largeId]!.name, 'ROOT');
+      await desk.reload();
+      expect(desk.inventory[largeId]!.personal, isTrue);
+      await desk.change('folder', title: '录屏', parent: largeId);
+      expect(posts, [
+        {'name': 'ROOT', 'parentId': 0},
+        {'name': '录屏', 'parentId': largeId},
+      ]);
+      expect(desk.path(22), 'My drive / ROOT / 录屏');
+      expect(desk.storage.available, 12);
+      expect(desk.verified, isTrue);
+    },
+  );
+
+  test(
+    'An incomplete folder reply is checked by ID without a second write',
+    () async {
+      setUpDrive();
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = mapOf(call.arguments);
+        calls.add(requiredText(args['route']));
+        if (args['route'] == 'resource/folder') return {'id': '52'};
+        expect(args['query']['parentId'], '0');
+        return {
+          'list': [
+            for (final id in [51, 52])
+              {'id': id, 'name': 'Videos', 'parentId': 0, 'isFolder': true},
+          ],
+          'total': 2,
+        };
+      });
+      await desk.change('folder', title: 'Videos');
+      expect(calls, ['resource/folder', 'resource/tree/page']);
+      expect(desk.inventory.keys, [52]);
+    },
+  );
+
+  test('A file or a different parent cannot confirm folder creation', () async {
+    setUpDrive();
+    for (final bad in [
+      {'isFolder': false, 'parentId': 0},
+      {'isFolder': true, 'parentId': 99},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return {'id': 7, 'name': 'Videos', ...bad};
+      });
+      await expectLater(
+        desk.change('folder', title: 'Videos'),
+        throwsA(isA<Issue>()),
+      );
+      expect(desk.inventory, isEmpty);
+    }
+  });
+
+  test(
     'A fresh recording reaches S3 after an instant upload with no tree size',
     () async {
       setUpDrive();

@@ -26,6 +26,7 @@ void main() {
   final interstitials = <String>[];
   final pickedSources = <String>[];
   final localFiles = <Map<String, Object>>[];
+  final createdFolders = <Map<String, Object>>[];
   int? selectedBytes;
   int bindings = 0;
   final workspace = {'record': {}, 'stars': [], 'links': {}};
@@ -47,6 +48,7 @@ void main() {
     interstitials.clear();
     pickedSources.clear();
     localFiles.clear();
+    createdFolders.clear();
     requests.clear();
     confirmations.clear();
     detail = null;
@@ -77,6 +79,12 @@ void main() {
         case 'consent':
           return session;
         case 'request':
+          if (args['route'] == 'resource/folder') {
+            final body = Map<String, Object>.from(args['body']);
+            createdFolders.add(body);
+            // The listing deliberately lags behind the POST.
+            return {...body, 'id': 17, 'isFolder': true, 'fileSize': null};
+          }
           if (args['route'] == 'land-page/info_by_links') {
             final code = args['query']['externalLinks'] as String;
             requests.add(code);
@@ -243,6 +251,32 @@ void main() {
     expect(interstitials, ['videoPlay', 'videoPlay', 'folderReturn']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Add shows the confirmed folder even before the list catches up',
+    (tester) async {
+      await start(tester);
+      unawaited(addFiles(tester.element(find.byType(Library))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New folder'));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, '  Recordings  ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create folder'));
+      await tester.pumpAndSettle();
+      expect(createdFolders, [
+        {'name': 'Recordings', 'parentId': 0},
+      ]);
+      expect(tester.widget<Browser>(find.byType(Browser)).parent, 0);
+      expect(find.text('Recordings'), findsOneWidget);
+      expect(find.text('This folder is empty'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('upload offers video pickers and cancel does not queue a job', (
     tester,
