@@ -14,8 +14,11 @@ void main() {
     'member': true,
     'capacity': 100,
   };
-  Map<String, Object> delivery(int id, String code) =>
-      {'session': 'current', 'id': id, 'code': code};
+  Map<String, Object> delivery(int id, String code) => {
+    'session': 'current',
+    'id': id,
+    'code': code,
+  };
 
   final requests = <String>[];
   final confirmations = <int>[];
@@ -26,7 +29,9 @@ void main() {
     confirmations.clear();
     detail = null;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
       final args = call.arguments as Map;
       switch (call.method) {
         case 'restore':
@@ -71,7 +76,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('cold open, repeated delivery and reopening after background', (tester) async {
+  testWidgets('cold open, repeated delivery and reopening after background', (
+    tester,
+  ) async {
     await start(tester, initial: 'A');
     expect(find.byType(Incoming), findsOneWidget);
     expect(confirmations, [1]);
@@ -100,13 +107,17 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a sheet delays navigation and the last link wins', (tester) async {
+  testWidgets('a sheet delays navigation and the last link wins', (
+    tester,
+  ) async {
     await start(tester);
     final context = tester.element(find.byType(Library));
-    unawaited(showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => const Text('Sheet'),
-    ));
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        builder: (_) => const Text('Sheet'),
+      ),
+    );
     await tester.pumpAndSettle();
     await open(tester, 1, 'B');
     await open(tester, 2, 'A');
@@ -119,7 +130,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a slow response cannot overwrite a later refresh', (tester) async {
+  testWidgets('a slow response cannot overwrite a later refresh', (
+    tester,
+  ) async {
     await start(tester);
     final slow = Completer<Object?>();
     detail = (code) async => slow.future;
