@@ -120,6 +120,8 @@ struct Credential: Codable {
     var apple: String?
     var refresh: String?
     var expiry: Date?
+    // Older sessions have only the business user ID until their next successful restore.
+    var googleSubjectHash: String?
 }
 
 final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
