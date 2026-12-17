@@ -195,6 +195,7 @@ private struct OrderLedger {
     func canDiscardReplay(_ tx: Transaction, started: Date, token: UUID?) throws -> Bool {
         guard tx.environment == .sandbox, tx.appBundleID == "im.seex.lobo",
               tx.purchaseDate < started, let expiry = tx.expirationDate, expiry < started else { return false }
+        if let token, let signedToken = tx.appAccountToken, token != signedToken { return false }
         if let token, try saved(token: token) != nil { return false }
         let original = String(tx.originalID)
         return try !all().contains {
@@ -291,7 +292,7 @@ private struct OrderLedger {
     private var storeID: String?
     private var catalog = UUID()
     private var current: [String: Subscription] = [:]
-    private let unlinked = "Use the Stow account that made this purchase, then restore purchases."
+    private let unlinked = "We couldn’t match this purchase to your Stow account. Check your sign-in and try restoring again."
     private(set) var restoring = false
     private(set) var status: String?
     private(set) var pricing: String?
@@ -730,6 +731,7 @@ private struct OrderLedger {
                 link = try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
             } else {
                 link = try ledger.incomplete(product: product, token: reference)
+                if link == nil && foreground { link = pending }
             }
             var signed: Transaction?
             if paid, link == nil, let identifier {
@@ -743,7 +745,7 @@ private struct OrderLedger {
             try desk.api.check()
             guard observing, queue.transactions.contains(tx) else { return false }
             guard var order = link else {
-                if !paid && !foreground { finish(tx); return false }
+                if !paid { finish(tx); return false }
                 let replay = startup || (tx.transactionDate.map { $0 <= started } == true)
                 if replay, pending == nil, !restoring, let signed,
                    try ledger.canDiscardReplay(signed, started: started, token: reference ?? signed.appAccountToken) {

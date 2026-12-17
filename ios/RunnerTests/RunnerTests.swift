@@ -12,6 +12,38 @@ final class RunnerTests: XCTestCase {
         XCTAssertFalse(plan.canSubscribe(held:["weekly"],next:["monthly"]))
     }
 
+    func testSwitchWithoutALocalWeeklyOrderOnlyMatchesTheNewMonthlyPayment() {
+        let requested = Date(timeIntervalSince1970:1_700_000_000)
+        let order = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"new",
+                                   sandbox:true, switchFrom:"100", requested:requested)
+        func resolve(_ id: String, _ token: UUID?, _ date: Date?) -> String? {
+            ReceiptBinding.resolve([order], owner:"a", product:"monthly", token:token,
+                                   transaction:id, original:"100", signedDate:date)?.purchase
+        }
+        XCTAssertEqual(resolve("101",order.uuid,nil),"new")
+        XCTAssertEqual(resolve("101",nil,requested.addingTimeInterval(1)),"new")
+        XCTAssertNil(resolve("100",order.uuid,nil))
+        XCTAssertNil(resolve("100",nil,requested.addingTimeInterval(1)))
+        XCTAssertNil(resolve("99",nil,requested.addingTimeInterval(-1)))
+        XCTAssertNil(resolve("101",nil,nil))
+    }
+
+    func testSwitchDoesNotTransferAnEarlierPurchaseOrAnotherAccountsReceipt() {
+        let requested = Date(timeIntervalSince1970:1_700_000_000)
+        let other = ReceiptBinding(uuid:UUID(), owner:"b", product:"weekly", purchase:"old",
+                                   sandbox:true, original:"100", transaction:"100")
+        let order = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"new", sandbox:true,
+                                   original:"100", transaction:"102", switchFrom:"100", requested:requested)
+        func match(_ token: UUID?, _ id: String, _ date: Date) -> String? {
+            ReceiptBinding.resolve([other,order], owner:"a", product:"monthly", token:token,
+                                   transaction:id, original:"100", signedDate:date)?.purchase
+        }
+        XCTAssertNil(match(other.uuid,"103",requested.addingTimeInterval(1)))
+        XCTAssertNil(match(nil,"101",requested.addingTimeInterval(-1)))
+        XCTAssertNil(match(nil,"100",requested))
+        XCTAssertEqual(match(order.uuid,"103",requested.addingTimeInterval(1)),"new")
+    }
+
     func testPlanChangeOnlyConfirmsTheTransactionForTheNewOrder() {
         let token = UUID()
         let binding = ReceiptBinding(uuid:token, owner:"owner", product:"monthly", purchase:"order", sandbox:true)
