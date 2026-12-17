@@ -1,5 +1,5 @@
 // Both configurations use the shared Ecloud test environment. Never distribute this identity.
-API_HOST = devapi.io-jp.com
+API_HOST = preapi.fun800.click
 API_PREFIX = /app-api/ecloud
 TENANT = Stow
 PRODUCT_BUNDLE_IDENTIFIER = im.seex.lobo

@@ -6,7 +6,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 [登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
 
-**Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `devapi.io-jp.com`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
+**Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `preapi.fun800.click`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
 
 ## 文件和审阅
 
