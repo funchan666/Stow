@@ -125,16 +125,53 @@ Future<bool> queueUpload(
   BuildContext c,
   Desk d,
   List<Entry> files,
-  int target,
-) async {
+  int target, {
+  Transfer? retryJob,
+}) async {
+  var reviewSpace = false;
+  bool visible() => c.mounted && d.active && ModalRoute.isCurrentOf(c) == true;
   while (d.active) {
     try {
-      await d.transfers.upload(files, target);
+      if (reviewSpace) {
+        if (!visible() || app(c).pending != null) return false;
+        final plan = d.transfers.uploadPlan(files, target);
+        final choice = await panel<String>(
+          c,
+          'Upload to My drive',
+          (ctx) => _spaceOptions(
+            ctx,
+            total: plan.total,
+            available: plan.available,
+            target: target,
+            uploading: true,
+            queuedBytes: plan.queuedBytes,
+            onContinue: () => Navigator.pop(ctx, 'upload'),
+          ),
+        );
+        if (!visible() || choice == null || app(c).pending != null) return false;
+        if (choice != 'upload') {
+          if (choice == 'plus') await go(c, const PlusPage(), 'plus');
+          if (choice == 'reward') await d.account('reward');
+          if (!visible() || app(c).pending != null) return false;
+          await d.account('refresh');
+          await d.reload();
+          continue;
+        }
+      }
+      if (retryJob != null) {
+        await d.transfers.retry(retryJob);
+      } else {
+        await d.transfers.upload(files, target);
+      }
       return true;
     } catch (error) {
-      if (!c.mounted || !d.active || ModalRoute.isCurrentOf(c) != true) {
+      if (!visible()) {
         d.report(error);
         return false;
+      }
+      if (error == Issue.space) {
+        reviewSpace = true;
+        continue;
       }
       if (error is UploadCheck) {
         final retry = await confirm(
@@ -149,7 +186,7 @@ Future<bool> queueUpload(
         }
         continue;
       }
-      if (error != Issue.space && error is! UploadRestriction) {
+      if (error is! UploadRestriction) {
         d.report(error);
         return false;
       }
