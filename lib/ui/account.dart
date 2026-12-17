@@ -316,7 +316,7 @@ class _AccountSettings extends StatelessWidget {
                 'Delete account',
                 'AccountTab',
                 () => go(c, const DeleteAccountPage(), 'deleteAccount'),
-                detail: 'Review what will be removed and what stays.',
+                detail: 'Review what will be deleted.',
                 danger: true,
               ),
             ]),
@@ -346,9 +346,9 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
     final confirmed = await confirm(
       context,
       'Delete your Stow account?',
-      'You’ll lose access to this account. Cloud files, shared links and '
-      'orders will remain. Any App Store subscription will keep renewing '
-      'unless you cancel it separately.',
+      'Your account and cloud files will be deleted. Links you created will '
+      'stop working. This can’t be undone. Any App Store subscription must '
+      'be canceled separately.',
       'Delete account',
     );
     if (!confirmed || !mounted || !d.active || deleting ||
@@ -392,8 +392,8 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
               stackOf([
                 Text('Before you delete', style: heading),
                 Text(
-                  'Stow will remove your profile and sign you out. '
-                  'Active transfers will stop.',
+                  'Deleting your account is permanent. Stow will stop active '
+                  'transfers and sign you out.',
                   style: body,
                 ),
               ], gap: 6),
@@ -406,20 +406,22 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
                 busy
                     ? null
                     : () => go(c, const Browser(parent: 0, title: 'My drive')),
-                detail: 'Files stay in the cloud. Save or remove them first.',
+                detail: 'Files in My drive will be deleted. '
+                    'Download anything you want to keep.',
               ),
               line(
                 'Shared links',
                 'Links',
                 busy ? null : () => go(c, const Shares(), 'shares'),
-                detail: 'Links may still work. Stop sharing before deleting your account.',
+                detail: 'Links you created will stop working. '
+                    'Others may still have copies.',
               ),
               line(
                 'Manage subscriptions',
                 'SheetMark',
                 busy ? null : () => manage(d),
-                detail: 'Orders stay on record. Cancel any App Store subscription '
-                    'separately to stop future charges.',
+                detail: 'Cancel any App Store subscription separately '
+                    'to stop future charges.',
               ),
             ], indent: 38),
             gap,

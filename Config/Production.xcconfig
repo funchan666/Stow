@@ -3,15 +3,15 @@ UPLOAD_HOST = up.stow.lol
 API_PREFIX = /app-api/stow
 TENANT = Stow
 BUSINESS_PACKAGE = io.velmori.stow
-PRODUCT_BUNDLE_IDENTIFIER = im.seex.lobo
+PRODUCT_BUNDLE_IDENTIFIER = io.velmori.stow
 
 GOOGLE_CLIENT = 435157604767-pfjn1u9b73n4v2v9g2vhqi9ec662ksvv
 GOOGLE_IOS = $(GOOGLE_CLIENT).apps.googleusercontent.com
 GOOGLE_CALLBACK = com.googleusercontent.apps.$(GOOGLE_CLIENT)
 AD_APP = ca-app-pub-4423220037289714~1780059799
 
-SKU_FIRST = coins_1.99
-SKU_SECOND = conis_4.99
+SKU_FIRST = stow.plus.monthly
+SKU_SECOND = stow.plus.yearly
 ORDER_FIRST = 999
 ORDER_SECOND = 9999
 

@@ -1016,7 +1016,6 @@ void main() {
       {
         'id': 'month',
         'name': 'Monthly',
-        'reference': r'US$4.99 per month',
       },
     ];
     await start(tester, plans: plans, onPurchase: orders.add);
@@ -1031,13 +1030,13 @@ void main() {
     await tap('Account');
     await tap('Manage plan');
     expect(find.text('Current'), findsOneWidget);
-    expect(find.textContaining('US reference price'), findsOneWidget);
+    expect(find.text('Local price unavailable'), findsOneWidget);
     expect(find.text('Manage subscription'), findsOneWidget);
     await tap('Monthly');
     expect(orders, isEmpty);
     plans.last.addAll({'price': '¥38.00', 'period': 'Every month'});
     await tap('Check local prices');
-    expect(find.textContaining('US reference price'), findsNothing);
+    expect(find.text('Local price unavailable'), findsNothing);
     await tap('Switch for ¥38.00 every month');
     expect(orders, ['month']);
     expect(find.byType(PlusPage), findsNothing);

@@ -225,14 +225,11 @@ extension Session {
             "today":String(Int(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)),
             "plusBusy":billing.busy, "pricingBusy":billing.loading, "restoringPurchases":billing.restoring,
             "plans":Plan.all.map { plan -> Map in
-                var data: Map = ["id":plan.id, "name":plan.title, "held":billing.held.contains(plan.id),
+                var data: Map = ["id":plan.id, "name":plan.term.rawValue, "held":billing.held.contains(plan.id),
                                  "next":billing.next.contains(plan.id)]
                 if let product = billing.products[plan.id] {
-                    data["name"] = Plan.name(product)
                     data["price"] = product.displayPrice
                     data["period"] = Plan.period(product)
-                } else {
-                    data["reference"] = plan.reference
                 }
                 return data
             }

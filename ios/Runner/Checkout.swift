@@ -6,14 +6,18 @@ import UIKit
 struct Plan: Identifiable {
     let id: String
     let orderValue: String
-    let title: String
-    var reference: String? = nil
+    let term: Term
+
+    enum Term: String {
+        case monthly = "Monthly"
+        case annual = "Annual"
+    }
 
     static let all = [
         Plan(id: Setup.value("SKU_FIRST"), orderValue: Setup.value("ORDER_FIRST"),
-             title: "Weekly", reference: "US$1.99 every 7 days"),
+             term: .monthly),
         Plan(id: Setup.value("SKU_SECOND"), orderValue: Setup.value("ORDER_SECOND"),
-             title: "Monthly", reference: "US$4.99 per month")
+             term: .annual)
     ]
 
     func canSubscribe(held: Set<String>, next: Set<String>) -> Bool {
@@ -22,8 +26,12 @@ struct Plan: Identifiable {
 
     func accepts(_ item: Product) -> Bool {
         guard item.id == id, item.type == .autoRenewable, item.price > 0,
-              let info = item.subscription else { return false }
-        return !info.subscriptionGroupID.isEmpty && info.subscriptionPeriod.value > 0
+              let info = item.subscription, !info.subscriptionGroupID.isEmpty else { return false }
+        switch (info.subscriptionPeriod.unit, info.subscriptionPeriod.value) {
+        case (.month, 1): return term == .monthly
+        case (.month, 12), (.year, 1): return term == .annual
+        default: return false
+        }
     }
 
     func matches(_ item: Product, quote: Product) -> Bool {
@@ -31,17 +39,6 @@ struct Plan: Identifiable {
         item.priceFormatStyle.currencyCode == quote.priceFormatStyle.currencyCode &&
         item.subscription?.subscriptionGroupID == quote.subscription?.subscriptionGroupID &&
         item.subscription?.subscriptionPeriod == quote.subscription?.subscriptionPeriod
-    }
-
-    static func name(_ product: Product) -> String {
-        guard let term = product.subscription?.subscriptionPeriod else { return "Subscription" }
-        switch (term.unit, term.value) {
-        case (.day, 1): return "Daily"
-        case (.day, 7), (.week, 1): return "Weekly"
-        case (.month, 1): return "Monthly"
-        case (.month, 12), (.year, 1): return "Annual"
-        default: return "Subscription"
-        }
     }
 
     static func period(_ product: Product) -> String {
@@ -55,6 +52,22 @@ struct Plan: Identifiable {
         @unknown default: return "Unavailable"
         }
         return period.value == 1 ? "Every " + unit : "Every \(period.value) \(unit)s"
+    }
+}
+
+enum StoreEnvironment: String {
+    case production, sandbox
+
+    init?(_ environment: AppStore.Environment) {
+        switch environment {
+        case .production: self = .production
+        case .sandbox: self = .sandbox
+        default: return nil
+        }
+    }
+
+    func transactionKey(_ id: UInt64) -> String {
+        "checkout.finish." + rawValue + "." + String(id)
     }
 }
 
@@ -72,6 +85,7 @@ struct ReceiptBinding: Codable {
     var verificationKey: String?
     var failure: String?
     var id: String { "order." + uuid.uuidString }
+    var environment: StoreEnvironment { sandbox ? .sandbox : .production }
 
     func matches(productID: String, token: UUID?) -> Bool {
         product == productID && token == uuid
@@ -93,11 +107,13 @@ struct ReceiptBinding: Codable {
         return fields
     }
 
-    static func resolve(_ orders: [ReceiptBinding], owner: String, product: String, token: UUID?,
+    static func resolve(_ orders: [ReceiptBinding], owner: String, environment: StoreEnvironment, product: String, token: UUID?,
                         transaction: String?, original: String?, signedDate: Date?) -> ReceiptBinding? {
-        if let token, orders.contains(where: { $0.uuid == token && $0.owner != owner }) { return nil }
+        if let token, orders.contains(where: { $0.uuid == token && ($0.owner != owner || $0.environment != environment) }) {
+            return nil
+        }
         let scoped = orders.filter { order in
-            guard order.owner == owner, order.product == product, order.sandbox, order.failure == nil else { return false }
+            guard order.owner == owner, order.product == product, order.environment == environment, order.failure == nil else { return false }
             if let previous = order.switchFrom {
                 if transaction == previous { return false }
                 if token != order.uuid {
@@ -151,11 +167,12 @@ private struct OrderLedger {
         var copy = value
         copy.verificationKey = nil
         try? Vault.save(copy, as: "sync." + copy.id, sync: true)
+        let prefix = key + "." + copy.environment.rawValue
         if let original = copy.original {
-            try? Vault.save(copy, as: key + ".chain." + original + "." + copy.product, sync: true)
+            try? Vault.save(copy, as: prefix + ".chain." + original + "." + copy.product, sync: true)
         }
         if let transaction = copy.transaction {
-            try? Vault.save(copy, as: key + ".transaction." + transaction, sync: true)
+            try? Vault.save(copy, as: prefix + ".transaction." + transaction, sync: true)
         }
     }
 
@@ -170,32 +187,33 @@ private struct OrderLedger {
         return synced?.uuid == token ? synced : nil
     }
 
-    func match(product: String, token: UUID?, transaction: String?, original: String?,
+    func match(environment: StoreEnvironment, product: String, token: UUID?, transaction: String?, original: String?,
                signedDate: Date? = nil) throws -> ReceiptBinding? {
         var rows = try all()
         if token == nil || rows.contains(where: { $0.uuid == token }),
-           let local = ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
+           let local = ReceiptBinding.resolve(rows, owner: owner, environment: environment, product: product, token: token,
                                               transaction: transaction, original: original, signedDate: signedDate) {
             return local
         }
         if let token, !rows.contains(where: { $0.uuid == token }), let legacy = try saved(token: token) {
-            guard legacy.owner == owner else { return nil }
+            guard legacy.owner == owner, legacy.environment == environment else { return nil }
             rows.append(legacy)
         }
         let keys = [transaction.map { ".transaction." + $0 }, original.map { ".chain." + $0 + "." + product }]
         for suffix in keys.compactMap({ $0 }) {
-            if let copy: ReceiptBinding = try Vault.read(key + suffix, sync: true),
-               copy.owner == owner, copy.product == product, copy.sandbox,
+            if let copy: ReceiptBinding = try Vault.read(key + "." + environment.rawValue + suffix, sync: true),
+               copy.owner == owner, copy.product == product, copy.environment == environment,
                token == nil || copy.uuid == token, !rows.contains(where: { $0.uuid == copy.uuid }) {
                 rows.append(copy)
             }
         }
-        return ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
+        return ReceiptBinding.resolve(rows, owner: owner, environment: environment, product: product, token: token,
                                       transaction: transaction, original: original, signedDate: signedDate)
     }
 
     func mark(_ value: ReceiptBinding, transaction: String, original: String, confirmed: Bool) throws {
         var row = try all().first(where: { $0.uuid == value.uuid }) ?? value
+        guard row.environment == value.environment, row.product == value.product else { throw Issue.access }
         if let previous = row.switchFrom, previous != original { row.switchFrom = nil }
         row.original = row.original ?? original
         row.transaction = row.transaction ?? transaction
@@ -236,94 +254,35 @@ enum PurchaseStage: String {
     }
 }
 
-private struct PurchaseProof: Codable {
-    let id: UInt64
-    let originalID: UInt64
-    let productID: String
-    let appAccountToken: UUID?
-    let purchaseDate: Date
-    let jws: String
-
-    init(_ tx: Transaction, jws: String) {
-        id = tx.id
-        originalID = tx.originalID
-        productID = tx.productID
-        appAccountToken = tx.appAccountToken
-        purchaseDate = tx.purchaseDate
-        self.jws = jws
-    }
-}
-
-@MainActor private enum LaunchReceipts {
-    private static let key = "checkout.pending." + (Bundle.main.bundleIdentifier ?? "")
-
-    static func ids() throws -> Set<UInt64> {
-        try Vault.read(key) ?? []
-    }
-
-    static func load(_ id: UInt64) throws -> PurchaseProof? {
-        try Vault.read(key + "." + String(id))
-    }
-
-    static func save(_ proof: PurchaseProof) throws {
-        guard !proof.jws.isEmpty else { throw Issue.invalid }
-        var pending = try ids()
-        let name = key + "." + String(proof.id)
-        try Vault.save(proof, as: name)
-        if pending.insert(proof.id).inserted {
-            do { try Vault.save(pending, as: key) }
-            catch { Vault.clear(name); throw error }
-        }
-    }
-
-    static func remove(_ id: UInt64) throws {
-        var pending = try ids()
-        guard pending.remove(id) != nil else { return }
-        try Vault.save(pending, as: key)
-        Vault.clear(key + "." + String(id))
-    }
-}
-
 @MainActor final class Checkout {
     private static var launch: Task<Void, Never>?
-    private static var finished = Set<UInt64>()
+    private static var finished = Set<String>()
 
-    nonisolated static func canFinishAtLaunch(bundle: String, sandbox: Bool, purchased: Date, launched: Date) -> Bool {
-        sandbox && bundle == "im.seex.lobo" && purchased < launched
+    private static func environment(for tx: Transaction) -> StoreEnvironment? {
+        guard tx.appBundleID == Bundle.main.bundleIdentifier,
+              tx.productType == .autoRenewable, tx.ownershipType == .purchased,
+              tx.revocationDate == nil, !tx.isUpgraded,
+              Plan.all.contains(where: { $0.id == tx.productID }) else { return nil }
+        return StoreEnvironment(tx.environment)
     }
 
     static func startAtLaunch() {
         guard launch == nil else { return }
-        let launched = Date()
         launch = Task(priority: .userInitiated) {
-            let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Purchases")
-            var count = 0
             for await result in Transaction.unfinished {
-                guard case .verified(let tx) = result,
-                      canFinishAtLaunch(bundle: tx.appBundleID, sandbox: tx.environment == .sandbox,
-                                        purchased: tx.purchaseDate, launched: launched),
-                      tx.appBundleID == Bundle.main.bundleIdentifier, tx.productType == .autoRenewable,
-                      tx.ownershipType == .purchased, Plan.all.contains(where: { $0.id == tx.productID }),
-                      !finished.contains(tx.id) else { continue }
-                do {
-                    if tx.revocationDate == nil && !tx.isUpgraded {
-                        try LaunchReceipts.save(PurchaseProof(tx, jws: result.jwsRepresentation))
-                    } else {
-                        try LaunchReceipts.remove(tx.id)
-                    }
-                    await finishOnce(tx)
-                    count += 1
-                } catch {
-                    log.error("Could not retain the signed transaction. Left it unfinished.")
-                }
+                guard case .verified(let tx) = result, let store = environment(for: tx) else { continue }
+                let key = store.transactionKey(tx.id)
+                guard let product: String = Vault.get(key), product == tx.productID else { continue }
+                await finishOnce(tx, key: key)
             }
-            log.notice("Finished \(count, privacy: .public) previous sandbox transactions at launch.")
         }
     }
 
-    private static func finishOnce(_ tx: Transaction) async {
-        guard finished.insert(tx.id).inserted else { return }
+    private static func finishOnce(_ tx: Transaction, key: String) async {
+        guard finished.insert(key).inserted else { return }
+        try? Vault.save(tx.productID, as: key)
         await tx.finish()
+        Vault.clear(key)
     }
 
     private struct Subscription {
@@ -359,7 +318,7 @@ private struct PurchaseProof: Codable {
     private var timer: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var retry: Task<Void, Never>?
-    private var deliveries: [UInt64: Task<Delivery, Never>] = [:]
+    private var deliveries: [String: Task<Delivery, Never>] = [:]
     private var reporting = Set<UUID>()
     private var current: [String: Subscription] = [:]
     private var attempt: UUID?
@@ -427,8 +386,7 @@ private struct PurchaseProof: Codable {
         guard let info = item.subscription else { return nil }
         for state in try await info.status where state.state == .subscribed || state.state == .inGracePeriod {
             guard case .verified(let tx) = state.transaction, case .verified(let renewal) = state.renewalInfo,
-                  tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
-                  !tx.isUpgraded, tx.revocationDate == nil, tx.ownershipType == .purchased else { continue }
+                  Self.environment(for: tx) != nil, tx.subscriptionGroupID == info.subscriptionGroupID else { continue }
             return Subscription(product: tx.productID, original: String(tx.originalID),
                                 next: renewal.willAutoRenew ? renewal.autoRenewPreference : nil,
                                 renewal: renewal.renewalDate ?? tx.expirationDate)
@@ -477,6 +435,8 @@ private struct PurchaseProof: Codable {
                 guard !Task.isCancelled else { return }
                 var found: [String: Product] = [:]
                 for plan in Plan.all { found[plan.id] = items.first(where: plan.accepts) }
+                let groups = Set(found.values.compactMap { $0.subscription?.subscriptionGroupID })
+                guard groups.count <= 1 else { throw Issue.invalid }
                 products = found
                 if found.isEmpty { pricing = "App Store prices are unavailable. Check again before subscribing." }
                 else if found.count < ids.count { pricing = "Only plans with a local App Store price are available." }
@@ -564,8 +524,9 @@ private struct PurchaseProof: Codable {
             try desk.api.check()
             guard attempt == id else { return }
             guard case .verified(let verified) = installation,
-                  verified.environment == .sandbox, verified.bundleID == Bundle.main.bundleIdentifier else {
-                throw Issue("This build only supports App Store sandbox purchases.")
+                  verified.bundleID == Bundle.main.bundleIdentifier,
+                  let store = StoreEnvironment(verified.environment) else {
+                throw Issue("The App Store couldn’t verify this installation. Please try again.")
             }
             guard let item = items.first(where: plan.accepts), plan.matches(item, quote: quote),
                   let group = item.subscription?.subscriptionGroupID else {
@@ -587,7 +548,7 @@ private struct PurchaseProof: Codable {
             guard let number = str(raw) else { throw Issue("Couldn’t create your order. Please try again.") }
             let previous = current[group]?.original
             let order = ReceiptBinding(uuid: id, owner: desk.key, product: item.id, purchase: number,
-                                       sandbox: true, switchFrom: previous, requested: previous == nil ? nil : Date(),
+                                       sandbox: store == .sandbox, switchFrom: previous, requested: previous == nil ? nil : Date(),
                                        verificationKey: str((configuration["ios"] as? Map)?["iosVerifyShareKey"]))
             submitted = order
             try desk.api.check()
@@ -631,7 +592,7 @@ private struct PurchaseProof: Codable {
 
     private func purchased(_ result: VerificationResult<Transaction>, order: ReceiptBinding, item: Product, group: String) async {
         let id = order.uuid
-        guard case .verified(let tx) = result, accepts(tx) else {
+        guard case .verified(let tx) = result, Self.environment(for: tx) == order.environment else {
             end(id, "Apple couldn’t verify this transaction. Restore purchases to check again.")
             return
         }
@@ -664,14 +625,9 @@ private struct PurchaseProof: Codable {
         end(id, "Apple returned a transaction we couldn’t confirm for this order. Restore purchases to check again.")
     }
 
-    private func accepts(_ tx: Transaction) -> Bool {
-        tx.environment == .sandbox && tx.appBundleID == Bundle.main.bundleIdentifier &&
-        tx.productType == .autoRenewable && tx.ownershipType == .purchased &&
-        tx.revocationDate == nil && !tx.isUpgraded && Plan.all.contains { $0.id == tx.productID }
-    }
-
     private func send(_ order: ReceiptBinding, transaction: String = "", jws: String = "", status: String) async throws {
-        guard let desk, desk.online, desk.key == order.owner, order.sandbox else { throw Issue.access }
+        guard let desk, desk.online, desk.key == order.owner,
+              Plan.all.contains(where: { $0.id == order.product }) else { throw Issue.access }
         let key = str((desk.remote["ios"] as? Map)?["iosVerifyShareKey"])
         let fields = try order.report(status: status, transaction: transaction, jws: jws, key: key)
         log.notice("Submitting buySuccess: \(status, privacy: .public)")
@@ -699,20 +655,18 @@ private struct PurchaseProof: Codable {
         }
     }
 
-    private func confirm(_ tx: PurchaseProof) async -> Delivery {
+    private func confirm(_ tx: Transaction, store: StoreEnvironment, jws: String) async -> Delivery {
         guard let desk, desk.online else { return .ignored }
         let id = String(tx.id)
         let original = String(tx.originalID)
         do {
             try desk.api.check()
-            guard let order = try ledger.match(product: tx.productID, token: tx.appAccountToken, transaction: id,
-                                               original: original, signedDate: tx.purchaseDate) else { return .unlinked }
-            let flag = desk.key + ".tx." + id
-            if order.confirmed?.contains(id) != true && !UserDefaults.standard.bool(forKey: flag) {
+            guard let order = try ledger.match(environment: store, product: tx.productID, token: tx.appAccountToken,
+                                               transaction: id, original: original, signedDate: tx.purchaseDate) else { return .unlinked }
+            if order.confirmed?.contains(id) != true {
                 try ledger.mark(order, transaction: id, original: original, confirmed: false)
-                try await send(order, transaction: id, jws: tx.jws, status: "purchased")
+                try await send(order, transaction: id, jws: jws, status: "purchased")
                 try ledger.mark(order, transaction: id, original: original, confirmed: true)
-                UserDefaults.standard.set(true, forKey: flag)
             }
             return .confirmed(order.uuid)
         } catch {
@@ -721,24 +675,20 @@ private struct PurchaseProof: Codable {
         }
     }
 
-    private func submit(_ proof: PurchaseProof) async -> Delivery {
-        guard desk?.online == true, Plan.all.contains(where: { $0.id == proof.productID }) else { return .ignored }
-        if let existing = deliveries[proof.id] { return await existing.value }
-        let task = Task { await self.confirm(proof) }
-        deliveries[proof.id] = task
-        let delivery = await task.value
-        deliveries[proof.id] = nil
-        if case .confirmed = delivery {
-            do { try LaunchReceipts.remove(proof.id) }
-            catch { log.error("Confirmed purchase retained locally for cleanup.") }
-        }
-        return delivery
-    }
-
     private func deliver(_ result: VerificationResult<Transaction>, finish: Bool = true) async -> Delivery {
-        guard case .verified(let tx) = result, accepts(tx), desk?.online == true else { return .ignored }
-        let delivery = await submit(PurchaseProof(tx, jws: result.jwsRepresentation))
-        if finish, case .confirmed = delivery { await Self.finishOnce(tx) }
+        guard case .verified(let tx) = result, let store = Self.environment(for: tx),
+              desk?.online == true else { return .ignored }
+        let key = store.transactionKey(tx.id)
+        let delivery: Delivery
+        if let existing = deliveries[key] {
+            delivery = await existing.value
+        } else {
+            let task = Task { await self.confirm(tx, store: store, jws: result.jwsRepresentation) }
+            deliveries[key] = task
+            delivery = await task.value
+            deliveries[key] = nil
+        }
+        if finish, case .confirmed = delivery { await Self.finishOnce(tx, key: key) }
         return delivery
     }
 
@@ -791,19 +741,10 @@ private struct PurchaseProof: Codable {
             case .ignored: break
             }
         }
-        do {
-            for id in try LaunchReceipts.ids() {
-                guard !Task.isCancelled, desk?.online == true else { return false }
-                guard let proof = try LaunchReceipts.load(id), proof.id == id else { continue }
-                record(await submit(proof))
-            }
-        } catch {
-            retryNeeded = true
-            log.error("Could not read the previous sandbox purchases.")
-        }
         for await result in Transaction.unfinished {
             guard !Task.isCancelled, desk?.online == true else { return false }
-            if case .verified(let tx) = result, Self.finished.contains(tx.id) { continue }
+            if case .verified(let tx) = result, let store = Self.environment(for: tx),
+               Self.finished.contains(store.transactionKey(tx.id)) { continue }
             record(await deliver(result))
         }
         if changed {

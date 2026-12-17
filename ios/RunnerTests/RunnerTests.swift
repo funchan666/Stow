@@ -1,24 +1,37 @@
 import XCTest
 import AuthenticationServices
 import PhotosUI
+import StoreKit
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
-    func testLaunchFinishesOnlyEarlierSandboxTransactionsFromTheTestBundle() {
-        let launch = Date(timeIntervalSince1970:1_700_000_000)
-        func eligible(_ date: Date, bundle: String = "im.seex.lobo", sandbox: Bool = true) -> Bool {
-            Checkout.canFinishAtLaunch(bundle:bundle, sandbox:sandbox, purchased:date, launched:launch)
+    func testStoreEnvironmentSeparatesFinishMarkers() {
+        XCTAssertEqual(StoreEnvironment(.production), .production)
+        XCTAssertEqual(StoreEnvironment(.sandbox), .sandbox)
+        XCTAssertNil(StoreEnvironment(.xcode))
+        XCTAssertNotEqual(StoreEnvironment.production.transactionKey(101), StoreEnvironment.sandbox.transactionKey(101))
+    }
+
+    func testProductionAndSandboxDoNotShareReceipts() throws {
+        let live = ReceiptBinding(uuid:UUID(), owner:"user", product:"monthly", purchase:"live",
+                                  sandbox:false, original:"100", transaction:"101")
+        let test = ReceiptBinding(uuid:UUID(), owner:"user", product:"monthly", purchase:"test",
+                                  sandbox:true, original:"100", transaction:"101")
+        func match(_ store: StoreEnvironment, _ token: UUID? = nil, transaction: String = "101") -> String? {
+            ReceiptBinding.resolve([live,test], owner:"user", environment:store, product:"monthly", token:token,
+                                   transaction:transaction, original:"100", signedDate:Date())?.purchase
         }
-        let old = launch.addingTimeInterval(-1)
-        XCTAssertTrue(eligible(old))
-        XCTAssertFalse(eligible(launch))
-        XCTAssertFalse(eligible(launch.addingTimeInterval(1)))
-        XCTAssertFalse(eligible(old, sandbox:false))
-        XCTAssertFalse(eligible(old, bundle:"io.velmori.stow"))
+        XCTAssertEqual(match(.production), "live")
+        XCTAssertEqual(match(.sandbox), "test")
+        XCTAssertEqual(match(.production, live.uuid, transaction:"102"), "live")
+        XCTAssertNil(match(.production, test.uuid))
+        XCTAssertNil(match(.sandbox, live.uuid))
+        let fields = try live.report(status:"purchased", transaction:"101", jws:"header.payload.signature", key:nil)
+        XCTAssertEqual(fields["sandBoxTest"] as? Bool, false)
     }
 
     func testSwitchingFromWeeklyToMonthlyDoesNotRequireManagingSubscriptions() {
-        let plan = Plan(id:"monthly",orderValue:"",title:"Monthly")
+        let plan = Plan(id:"monthly",orderValue:"",term:.monthly)
         XCTAssertTrue(plan.canSubscribe(held:[],next:[]))
         XCTAssertTrue(plan.canSubscribe(held:["weekly"],next:[]))
         XCTAssertFalse(plan.canSubscribe(held:["monthly"],next:[]))
@@ -30,7 +43,7 @@ final class RunnerTests: XCTestCase {
         let order = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"new",
                                    sandbox:true, switchFrom:"100", requested:requested)
         func resolve(_ id: String, _ token: UUID?, _ date: Date?) -> String? {
-            ReceiptBinding.resolve([order], owner:"a", product:"monthly", token:token,
+            ReceiptBinding.resolve([order], owner:"a", environment:.sandbox, product:"monthly", token:token,
                                    transaction:id, original:"100", signedDate:date)?.purchase
         }
         XCTAssertEqual(resolve("101",order.uuid,nil),"new")
@@ -48,7 +61,7 @@ final class RunnerTests: XCTestCase {
         let order = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"new", sandbox:true,
                                    original:"100", transaction:"102", switchFrom:"100", requested:requested)
         func match(_ token: UUID?, _ id: String, _ date: Date) -> String? {
-            ReceiptBinding.resolve([other,order], owner:"a", product:"monthly", token:token,
+            ReceiptBinding.resolve([other,order], owner:"a", environment:.sandbox, product:"monthly", token:token,
                                    transaction:id, original:"100", signedDate:date)?.purchase
         }
         XCTAssertNil(match(other.uuid,"103",requested.addingTimeInterval(1)))
@@ -96,7 +109,7 @@ final class RunnerTests: XCTestCase {
         var legacy = try JSONDecoder().decode(ReceiptBinding.self, from:data)
         let next = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"second", sandbox:true)
         func lookup(_ owner: String, _ reference: UUID?) -> String? {
-            ReceiptBinding.resolve([legacy,next], owner:owner, product:"weekly", token:reference,
+            ReceiptBinding.resolve([legacy,next], owner:owner, environment:.sandbox, product:"weekly", token:reference,
                                    transaction:"101", original:nil, signedDate:nil)?.purchase
         }
         XCTAssertEqual(lookup("a",token),"first")
@@ -116,7 +129,7 @@ final class RunnerTests: XCTestCase {
         let duplicate = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"three",
                                        sandbox:true, switchFrom:"100", requested:time)
         func match(_ date: Date?, original: String = "100", extra: [ReceiptBinding] = []) -> String? {
-            ReceiptBinding.resolve([weekly,change] + extra, owner:"a", product:"monthly", token:weekly.uuid,
+            ReceiptBinding.resolve([weekly,change] + extra, owner:"a", environment:.sandbox, product:"monthly", token:weekly.uuid,
                                    transaction:"102", original:original, signedDate:date)?.purchase
         }
         XCTAssertNil(match(nil))
@@ -132,7 +145,7 @@ final class RunnerTests: XCTestCase {
         let original = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"one",
                                       sandbox:true, original:"100", transaction:"101", confirmed:["101"])
         let unrelated = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"two", sandbox:true)
-        let renewed = ReceiptBinding.resolve([original,unrelated], owner:"a", product:"weekly", token:nil,
+        let renewed = ReceiptBinding.resolve([original,unrelated], owner:"a", environment:.sandbox, product:"weekly", token:nil,
                                              transaction:"102", original:"100", signedDate:Date())
         XCTAssertEqual(renewed?.purchase,"one")
         XCTAssertFalse(renewed?.knows("102") ?? true)

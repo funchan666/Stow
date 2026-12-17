@@ -664,7 +664,6 @@ class _PlusPageState extends State<PlusPage> {
             : () => setState(() => selectedID = plan.id),
       );
     }
-    final reference = text(row['reference']);
     return Semantics(
       container: true,
       enabled: false,
@@ -676,12 +675,7 @@ class _PlusPageState extends State<PlusPage> {
             if (row['held'] == true) Text('Current', style: accentLabel)
             else if (row['next'] == true) Text('Scheduled', style: accentLabel),
             Text(text(row['name']) ?? 'Stow Plus', style: strong),
-            Text(
-              reference == null
-                  ? 'Local price unavailable'
-                  : 'US reference price · $reference',
-              style: small,
-            ),
+            Text('Local price unavailable', style: small),
           ],
           gap: 3,
           align: CrossAxisAlignment.start,

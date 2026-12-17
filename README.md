@@ -6,7 +6,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 [登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。
 
-**Debug、Profile 和 Release 都连接生产服务，Apple 购买与恢复仍限沙盒。** 业务 `packageName` 为 `io.velmori.stow`，发行配置 `name` 保持 `Stow`。打包 Bundle ID 见[生产配置](Config/Production.xcconfig)的 `PRODUCT_BUNDLE_IDENTIFIER`，安装可能覆盖同标识的测试应用。正式分发前须核对签名、Apple 登录与 Google iOS 客户端绑定，以及正式商品和支付环境。
+**Debug、Profile 和 Release 均使用[生产配置](Config/Production.xcconfig)。** 打包 Bundle ID 和业务 `packageName` 均为 `io.velmori.stow`，发行配置 `name` 为 `Stow`。签名团队及分发描述文件由 Codemagic 注入。Apple App ID 需开启 Sign in with Apple，Google iOS 客户端需绑定同一 Bundle ID。
 
 业务主机为 `https://b1wyazh.stow.lol`，上传主机为 `https://up.stow.lol`。两者的网盘前缀均为 `/app-api/stow`。令牌刷新沿用 `/app-api/member/`，下单和验单沿用 `/app-api/flow/`，均走业务主机。凭证和账户目录按业务主机、包名和发行名隔离，原测试环境的登录态和本机记录不会自动带入。可在不提交的 `Config/Production.local.xcconfig` 中覆盖配置。
 
@@ -36,21 +36,21 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 - **共享内容** 首页合集与分享接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。保存举报后可点 Email report… 打开邮件草稿，也可在 Account → Settings → Privacy & safety → Hidden shares 重新发起邮件、分享记录或解除屏蔽。草稿包含分享名称、举报原因、日期和一个分享标识，由用户确认发送。分享标识可能授予访问权限。当前按分享屏蔽，接口未提供可靠的发布者标识。
 - **搜索** Paste 只填入文本。提交或点击历史记录时，原文及用户 ID 送到 search-check。返回多条时优先匹配输入的短码及其别名，多个子项指向同一输入短链时打开该分享。没有精确匹配时按返回顺序取首条可见且有短码的结果，进入与 Scheme 相同的分享接收页。空结果、目标已屏蔽或请求失败时留在搜索页。搜索历史默认开启，按账户在本机保留最近 15 条非空白提交，包括粘贴后提交的完整链接，重复搜索置顶。Account → Settings → Privacy & safety 可关闭或清空历史，保留之前明确关闭的设置。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
-- **账号注销** 在线账户从 Account → Settings → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/stow/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
+- **账号注销** 在线账户从 Account → Settings → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/stow/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。按注销约定，服务端删除账号和云端文件，用户创建的分享链接失效。其他人已保存的副本不受影响。本机文件和审阅保留。App Store 订阅需在 Apple 账户中单独取消。
 - **广告** 启动时更新同意状态，仅在 UMP 的 `canRequestAds` 允许请求、账号确认为免费且有匹配广告位时启动广告 SDK。若更新或表单出错，仍由 UMP 判断之前的选择是否有效。请求普通受众的非个性化广告，关闭发布商第一方标识、SDK 自动崩溃上报和启动时的中介初始化。Account → Settings → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
 
-清理活动并退出或注销会结束当前审阅批次。注销成功还会清除本机缓存的分享地址与待转存记录。账号服务保留的分享链接是否可用仍由服务端决定。
+清理活动并退出或注销会结束当前审阅批次。注销成功还会清除本机缓存的分享地址与待转存记录。
 
 ## 引导和弹窗
 
 - **广告位来源** 三种构建均使用正式 AdMob App ID `ca-app-pub-4423220037289714~1780059799`。开屏、插页和激励只采用 `getV2.data.adList` 中与当前 App ID 和发布商匹配的 Google 广告位，缺失时跳过该类型，不回退到测试单元。
 - **启动与开屏广告** 系统启动图静态显示休息的狐狸，Flutter 接续狐狸轻动和蓝色加载条。开启减少动态效果时显示静态提示。无会话时直接进入登录页，登录或恢复会话后只在启动页尝试一次开屏。免费账户须满足 UMP、SDK、开屏广告位及其独立展示间隔（`adType=1`）。工作区就绪后，准备阶段最多等待 4 秒，通过后广告加载另限 4 秒。超时、未填充、收到分享或退到后台时放弃尚未展示的开屏。已展示时等广告关闭再承接分享。回到前台或进入首页后不补弹。设备日志分类 `AppOpen` 记录展示或跳过原因。
 - **插页广告** 免费账户转存到 My drive 成功、主动点开视频、视频实际播放后返回文件夹时，共用同一条展示间隔。Stow 读取 `getV2.data.adList` 里 `adType=3` 的 `displayInterval`，单位为分钟。正整数按后台值执行，未下发、无效或为零时默认 0 分钟。按当前环境和账户记录 SDK 实际曝光时间，曝光后预加载一条备用插页。未到间隔、广告未就绪或当前页面不适合展示时直接继续操作，不排队补弹。转存后自动开播不重复判断，暂停恢复和循环不触发。设备日志筛选 `Interstitial` 可核对广告位来源、间隔、预加载、触发和曝光。
-- **Stow Plus** 从 Account 顶部插画进入[套餐页](lib/ui/plus.dart)。自动选中可购套餐，底部显示 Apple 本地价格和计费周期。缺价时只显示美国参考价，可重新查价、管理订阅或恢复购买。当前生效或已预约的套餐不重复下单。
+- **Stow Plus** 从 Account 顶部插画进入[套餐页](lib/ui/plus.dart)。自动选中可购套餐，底部显示 Apple 本地价格和计费周期。缺价的套餐仅提示当地价格不可用，可重新查价、管理订阅或恢复购买。当前生效或已预约的套餐不重复下单。
 - **购买** 点击后并行查询 StoreKit 2 商品、安装环境和发行配置，核对商品、当地价格、币种、周期与订阅组。Flow 的 buy 返回订单号后，先把订单、账号、商品与 UUID 存入钥匙串，再在当前窗口调用 Product.purchase，并将 UUID 作为 appAccountToken。历史交易补验和广告初始化都在购买路径之外。
 - **验单** 仅回传经过 StoreKit 2 验签并匹配订单的交易。buySuccess 的 purchaseID 取自下单结果，transactionId 为本次 Apple 交易号，verificationData 原样发送这笔交易的 JWS。HTTP 2xx 且业务码为 0 时保存确认记录并结束交易。取消和失败分别回报 canceled 和 error，等待批准时保留订单。会员权益以账号接口为准。
-- **切换套餐** Apple 已确认当前周订阅时，即使本机缺少周订阅的旧订单，仍可为可售的月订阅下新单。换档记录保存原订阅交易号和申请时间。缺少直接匹配时，只将同一订阅链、目标商品一致、申请后发生的签名交易与唯一匹配的换档记录关联。Apple 确认下次续订换档时显示生效时间。
-- **冷启动** 应用启动时先扫描 Transaction.unfinished，不等待登录。仅限当前测试包中启动前产生、Apple 已验签且属于本包订阅商品的沙盒交易。有效旧交易先将 JWS 和匹配信息存到本机钥匙串，再执行 finish。保存失败时让 StoreKit 保留交易。已撤销或已被升级替代的旧交易仅结束，不发放权益。登录后按原订单补验，确认后清除暂存凭据。新购买仍在后端确认后执行 finish。
+- **切换套餐** Apple 已确认当前套餐时，即使本机缺少原订单，仍可为另一档可售套餐下新单。换档记录保存原订阅交易号和申请时间。缺少直接匹配时，只将同一订阅链、目标商品一致、申请后发生的签名交易与唯一匹配的换档记录关联。Apple 确认下次续订换档时显示生效时间。
+- **冷启动** 启动时优先扫描 `Transaction.unfinished`，不等待登录。只有本包已验签、已获后端确认并有对应环境和商品的待结束记录时，才会在登录前执行 `finish()`。其余交易登录后按账号和订单补验，后端确认后再结束。
 - **恢复购买** 登录后监听 Transaction.updates，回到前台时在后台补验。仅用户主动恢复时调用 AppStore.sync 并检查 Transaction.currentEntitlements。兼容旧版钥匙串订单，按账号和交易号去重。验单失败或未匹配的交易留待补验，按 2、6、15 秒的间隔重试。结束交易不会移除当前订阅。换机后缺少订单绑定且后端尚未记账时仍需服务端支持。
 - **开屏跳过后的全屏引导** 开屏超时、未填充、未到展示间隔或展示失败时，已确认的免费账户可在启动页后直接进入引导，无需等云盘列表刷新。新用户首次展示免费容量与 Plus 权益对比，老用户每天首次符合条件时展示 Plus 提醒。两页均可免费跳过，同一账户同一天最多显示一张。已展示开屏的本次会话当天不再叠加引导。会员、权益未确认时不展示，分享链接优先。查看套餐只打开价格页。
 - **新用户判断** 优先读取登录响应或用户资料中的 `isNewUser`、`newUser`、`isNew`。缺少标记时，注册时间与本机首次登录时间相差不足 60 秒视为新用户。两种依据都缺失时，仅对本机没有引导记录的账户显示一次欢迎页。引导记录按账户保存在本机。
@@ -91,7 +91,7 @@ Transfers 为前台串行队列。中断任务等待手动重试，分片中断�
 - [外链入口](ios/Runner/SceneDelegate.swift) 支持 `stow://open?link=<短码>`，未配置 Universal Links。冷启动、热启动和前台再次唤起均优先打开本次 Scheme，已在同一分享页时原地刷新。需要登录时保留待打开的分享。仅在没有有效分享 Scheme 时使用本次登录返回的 `shortLink` 或 `shortlink`。普通回前台不重放已展示的链接。
 - [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
-- [支付](ios/Runner/Checkout.swift) 仅供沙盒，测试 SKU 为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。切换商品时同步核对套餐名称、周期和美国参考价。
+- [支付](ios/Runner/Checkout.swift) 使用同组自动续期订阅。月订阅 `stow.plus.monthly` 对应 `usdPrice` 999，年订阅 `stow.plus.yearly` 对应 9999。`usdPrice` 仅用于后端下单。`sandBoxTest` 取自 StoreKit 已验证的安装环境，正式为 `false`，沙盒为 `true`。验单另核对签名交易环境，交易去重和恢复按环境隔离。
 - Account → Settings → About Stow 提供[官网](https://www.stow.lol)、[隐私政策](https://www.stow.lol/privacy-policy/index.html)和[用户协议](https://www.stow.lol/terms-of-service/index.html)。登录页和订阅页共用同一组协议地址。
 - 登录页和 Account → Settings → About Stow 提供 Contact support，可复制 `LingTippens27@outlook.com` 或打开邮件应用。普通咨询不会自动附带账户信息或文件。
 - [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。iOS 27.1 起可读取新的容器区域，早期系统沿用普通安全区。
