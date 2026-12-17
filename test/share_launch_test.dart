@@ -47,6 +47,8 @@ void main() {
     Future<void>? waitForDrive,
     bool free = false,
     bool rewardAvailable = false,
+    List<Map<String, Object>> plans = const [],
+    void Function(String)? onPurchase,
   }) async {
     final session = {
       ...profile,
@@ -54,7 +56,7 @@ void main() {
       'rate': 37500,
       'rewardAvailable': rewardAvailable,
       'reward': 20,
-      'plans': const [],
+      'plans': plans,
       if (collections.isNotEmpty)
         'collections': [for (final item in collections) item['landingPage']],
       if (free) 'member': false,
@@ -119,6 +121,10 @@ void main() {
             session['rewardAvailable'] = false;
             session['rewardsExhausted'] = true;
           }
+          return session;
+        case 'purchase':
+          onPurchase?.call(args['id'] as String);
+          session['purchaseCompletion'] = 'confirmed';
           return session;
         case 'state':
         case 'start':
@@ -925,6 +931,58 @@ void main() {
     expect(find.byType(OfferPage), findsNothing);
     expect(find.byType(Dock), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Plus switches only to a locally priced plan and closes once', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(402, 874);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final orders = <String>[];
+    final plans = <Map<String, Object>>[
+      {
+        'id': 'week',
+        'name': 'Weekly',
+        'held': true,
+        'period': 'Every 7 days',
+        'price': '¥15.00',
+      },
+      {
+        'id': 'month',
+        'name': 'Monthly',
+        'reference': r'US$4.99 per month',
+      },
+    ];
+    await start(tester, plans: plans, onPurchase: orders.add);
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Account');
+    await tap('Manage plan');
+    expect(find.text('Current'), findsOneWidget);
+    expect(find.textContaining('US reference price'), findsOneWidget);
+    expect(find.text('Manage subscription'), findsOneWidget);
+    await tap('Monthly');
+    expect(orders, isEmpty);
+    plans.last.addAll({'price': '¥38.00', 'period': 'Every month'});
+    await tap('Check local prices');
+    expect(find.textContaining('US reference price'), findsNothing);
+    await tap('Switch for ¥38.00 every month');
+    expect(orders, ['month']);
+    expect(find.byType(PlusPage), findsNothing);
+    plans.last['next'] = true;
+    await tap('Manage plan');
+    expect(find.byType(PlusPage), findsOneWidget);
+    expect(find.text('Scheduled'), findsOneWidget);
+    expect(find.text('Manage subscription'), findsOneWidget);
+    expect(orders, ['month']);
   });
 
   testWidgets(

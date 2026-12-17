@@ -499,14 +499,6 @@ class _PlusPageState extends State<PlusPage> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) perform('prices');
-    });
-  }
-
   Future<void> perform(String method, {_Plan? quote}) async {
     if (pending != null || d.profile['plusBusy'] == true) return;
     if (method == 'purchase') {
@@ -531,6 +523,11 @@ class _PlusPageState extends State<PlusPage> {
     d = watch(c);
     final p = d.profile;
     checkCompletion(text(p['purchaseCompletion']));
+    if (!requested && p['plusBusy'] != true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && d.active && !requested) perform('prices');
+      });
+    }
     final checking =
         !requested || pending == 'prices' || p['pricingBusy'] == true;
     final busy = checking || pending != null || p['plusBusy'] == true;

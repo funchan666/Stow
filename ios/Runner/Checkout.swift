@@ -88,7 +88,15 @@ struct ReceiptBinding: Codable {
     static func resolve(_ orders: [ReceiptBinding], owner: String, product: String, token: UUID?,
                         transaction: String?, original: String?, signedDate: Date?) -> ReceiptBinding? {
         if let token, orders.contains(where: { $0.uuid == token && $0.owner != owner }) { return nil }
-        let scoped = orders.filter { $0.owner == owner && $0.product == product && $0.sandbox && $0.failure == nil }
+        let scoped = orders.filter { order in
+            guard order.owner == owner, order.product == product, order.sandbox, order.failure == nil else { return false }
+            if let previous = order.switchFrom {
+                if transaction == previous { return false }
+                if let original, original != previous { return false }
+                if let signedDate, let requested = order.requested, signedDate < requested { return false }
+            }
+            return true
+        }
         if let transaction {
             let exact = scoped.filter { $0.knows(transaction) }
             if !exact.isEmpty {
@@ -96,11 +104,7 @@ struct ReceiptBinding: Codable {
                 return exact[0]
             }
         }
-        if let token, let pending = scoped.first(where: { $0.uuid == token && $0.transaction == nil }) {
-            if let signedDate, let requested = pending.requested, signedDate < requested { return nil }
-            if let original, let previous = pending.switchFrom, previous != original { return nil }
-            return pending
-        }
+        if let token, let pending = scoped.first(where: { $0.uuid == token && $0.transaction == nil }) { return pending }
         guard let original else { return nil }
         if let signedDate {
             let changes = scoped.filter {
@@ -111,6 +115,7 @@ struct ReceiptBinding: Codable {
         }
         let chain = scoped.filter {
             ($0.original == original || $0.transaction == original) &&
+            ($0.switchFrom == nil || signedDate != nil) &&
             (token == nil || token == $0.uuid || (signedDate != nil && $0.switchFrom == original))
         }
         return chain.count == 1 ? chain[0] : nil
@@ -197,15 +202,6 @@ private struct OrderLedger {
         }
     }
 
-    func owns(_ tx: Transaction) throws -> Bool {
-        let original = String(tx.originalID)
-        if try all().contains(where: {
-            $0.sandbox && $0.failure == nil && ($0.original == original || $0.transaction == original ||
-                           $0.knows(String(tx.id)) || $0.uuid == tx.appAccountToken)
-        }) { return true }
-        return try match(product: tx.productID, token: tx.appAccountToken, transaction: String(tx.id),
-                         original: original) != nil
-    }
 }
 
 @MainActor private final class PaymentProduct: NSObject, SKProductsRequestDelegate {
@@ -268,7 +264,6 @@ private struct OrderLedger {
         let original: String
         let next: String?
         let renewal: Date?
-        let owned: Bool
 
         var changeMessage: String {
             guard let renewal else { return "Plan change confirmed. Your new plan starts at the next renewal." }
@@ -291,6 +286,7 @@ private struct OrderLedger {
     private var finishing = Set<SKPaymentTransaction>()
     private var unmatched = Set<SKPaymentTransaction>()
     private var pending: ReceiptBinding?
+    private var awaitingConfirmation: UUID?
     private var preparing = false
     private var restoreIssue: String?
     private var storeID: String?
@@ -355,6 +351,7 @@ private struct OrderLedger {
         work?.cancel()
         retry?.cancel()
         endPayment()
+        awaitingConfirmation = nil
         restoring = false
         unmatched.removeAll()
         finishing.removeAll()
@@ -378,7 +375,7 @@ private struct OrderLedger {
                   !tx.isUpgraded, tx.revocationDate == nil, tx.ownershipType == .purchased else { continue }
             return Subscription(product: tx.productID, original: String(tx.originalID),
                                 next: renewal.willAutoRenew ? renewal.autoRenewPreference : nil,
-                                renewal: renewal.renewalDate ?? tx.expirationDate, owned: try ledger.owns(tx))
+                                renewal: renewal.renewalDate ?? tx.expirationDate)
         }
         return nil
     }
@@ -445,6 +442,7 @@ private struct OrderLedger {
 
     private func complete(_ message: String) {
         endPayment()
+        awaitingConfirmation = nil
         status = nil
         completion = UUID().uuidString
         desk?.message(message)
@@ -484,6 +482,7 @@ private struct OrderLedger {
         if !observing { observe() }
         preparing = true
         status = nil
+        awaitingConfirmation = nil
         let request = catalog
         let previous = current[group]?.original
         publish()
@@ -515,12 +514,13 @@ private struct OrderLedger {
                 }
             }
             let active = try await subscription(item)
-            if let previous, active?.original != previous { throw Issue("Your subscription changed. Check prices again.") }
+            if let previous, let active, active.original != previous {
+                throw Issue("Your subscription changed. Check prices again.")
+            }
             current[group] = active
             guard plan.canSubscribe(held: held, next: next) else {
                 throw Issue("This plan is already active or scheduled.")
             }
-            if let active, !active.owned { throw Issue(unlinked) }
             _ = try ledger.all()
             if await handleExisting(plan.id) { return }
             guard await storeUnchanged(request) else {
@@ -604,21 +604,36 @@ private struct OrderLedger {
         do {
             for order in try ledger.all() {
                 guard let failure = order.failure, !queue.transactions.contains(where: { token($0) == order.uuid }) else { continue }
-                try await send(order, transaction: "", status: failure)
-                try ledger.remove(order)
+                do {
+                    try await send(order, transaction: "", status: failure)
+                    try ledger.remove(order)
+                } catch {
+                    try desk.api.check()
+                    log.error("A previous order status will be retried later.")
+                }
             }
             for await entry in Transaction.unfinished {
                 try desk.api.check()
                 guard case .verified(let tx) = entry, tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
                       tx.ownershipType == .purchased, tx.revocationDate == nil, !tx.isUpgraded,
-                      let token = tx.appAccountToken, let legacy: ReceiptBinding = try Vault.read("order." + token.uuidString),
-                      legacy.owner == desk.key, legacy.sandbox, legacy.matches(productID: tx.productID, token: token),
-                      !queue.transactions.contains(where: { $0.transactionIdentifier == String(tx.id) }) else { continue }
+                      let reference = tx.appAccountToken, pending?.uuid != reference,
+                      Plan.all.contains(where: { $0.id == tx.productID }),
+                      !queue.transactions.contains(where: {
+                          $0.transactionIdentifier == String(tx.id) || token($0) == reference
+                      }) else { continue }
                 let id = String(tx.id)
-                var order = try ledger.all().first { $0.uuid == token } ?? legacy
-                try await confirm(&order, id: id, original: String(tx.originalID))
-                await tx.finish()
-                await desk.updateProfile()
+                let original = String(tx.originalID)
+                do {
+                    guard var order = try ledger.match(product: tx.productID, token: reference, transaction: id,
+                                                       original: original, signedDate: tx.purchaseDate) else { continue }
+                    try await confirm(&order, id: id, original: original)
+                    try desk.api.check()
+                    await tx.finish()
+                    await desk.updateProfile()
+                } catch {
+                    try desk.api.check()
+                    log.error("An unfinished transaction will be retried later.")
+                }
             }
         } catch { log.error("Order recovery is waiting for another attempt.") }
     }
@@ -706,9 +721,12 @@ private struct OrderLedger {
         let identifier = restored ?? tx.transactionIdentifier
         let paid = state != .failed
         do {
-            var link = paid
-                ? try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
-                : try ledger.incomplete(product: product, token: reference)
+            var link: ReceiptBinding?
+            if paid {
+                link = try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
+            } else {
+                link = try ledger.incomplete(product: product, token: reference)
+            }
             var signed: Transaction?
             if paid, link == nil, let identifier {
                 signed = try await signedTransaction(identifier, product: product)
@@ -756,15 +774,27 @@ private struct OrderLedger {
             await desk.updateProfile()
             try desk.api.check()
             let activated = desk.member == true
-            if state == .purchased && (pending?.uuid == order.uuid || selected) {
+            if selected && pending == nil {
+                if !held.contains(product) && !next.contains(product),
+                   let signed = try? await signedTransaction(id, product: product),
+                   let expiry = signed.expirationDate, expiry < Date() { return false }
+                await prices()
+                status = activated ? "Your earlier purchase is active." : "Your earlier purchase was confirmed. Your membership is updating."
+                return true
+            }
+            if state == .purchased && (pending?.uuid == order.uuid || awaitingConfirmation == order.uuid) {
                 var message = activated ? "Purchase successful. Plus is active." : "Purchase confirmed. Your membership is updating."
-                if let previous = order.switchFrom, let item = products[product],
+                if let item = products[product],
                    let group = item.subscription?.subscriptionGroupID,
-                   let plan = try? await subscription(item), plan.original == previous {
+                   let plan = try? await subscription(item) {
                     current[group] = plan
-                    if plan.product != product, plan.next == product { message = plan.changeMessage }
+                    if plan.original == order.switchFrom, plan.product != product, plan.next == product {
+                        message = plan.changeMessage
+                    }
                 }
-                if pending?.uuid == order.uuid || selected { complete(message) }
+                if pending?.uuid == order.uuid || awaitingConfirmation == order.uuid {
+                    complete(message)
+                }
             }
             return true
         } catch {
@@ -776,7 +806,10 @@ private struct OrderLedger {
             let text = (error as? Issue)?.description ?? "Couldn’t confirm the transaction. Restore purchases to retry."
             if restoring { restoreIssue = text }
             if foreground || selected || restoring { status = text }
-            if foreground { endPayment() }
+            if foreground {
+                if paid { awaitingConfirmation = pending?.uuid }
+                endPayment()
+            }
             log.error("Transaction remains in the payment queue, code \((error as NSError).code, privacy: .public)")
             return selected
         }
@@ -786,6 +819,7 @@ private struct OrderLedger {
         guard let desk, desk.online, !busy else { return }
         if !observing { observe() }
         restoring = true
+        awaitingConfirmation = nil
         restoreIssue = nil
         status = nil
         publish()

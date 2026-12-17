@@ -22,17 +22,68 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(binding.matches(productID:"monthly",token:token))
     }
 
-    func testOnlyTheLatestOrderOrExplicitRestoreCanReportStatus() {
-        let earlier = UUID(), latest = UUID()
-        let automatic = CheckoutSource.automatic
-        XCTAssertFalse(automatic.canReport(token:nil,latestOrder:nil))
-        XCTAssertFalse(automatic.canReport(token:earlier,latestOrder:nil))
-        XCTAssertFalse(automatic.canReport(token:earlier,latestOrder:latest))
-        XCTAssertTrue(automatic.canReport(token:latest,latestOrder:latest))
-        XCTAssertFalse(CheckoutSource.purchase.canReport(token:earlier,latestOrder:latest))
-        XCTAssertTrue(CheckoutSource.purchase.canReport(token:latest,latestOrder:latest))
-        XCTAssertTrue(CheckoutSource.restore.canReport(token:earlier,latestOrder:nil))
-        XCTAssertTrue(CheckoutSource.entitlement.canReport(token:nil,latestOrder:nil))
+    func testLegacyPurchaseBindingStillFindsTheOriginalOrder() throws {
+        let token = UUID()
+        let raw: Map = ["uuid":token.uuidString,"owner":"a","product":"weekly","purchase":"first","sandbox":true]
+        let data = try JSONSerialization.data(withJSONObject:raw)
+        var legacy = try JSONDecoder().decode(ReceiptBinding.self, from:data)
+        let next = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"second", sandbox:true)
+        func lookup(_ owner: String, _ reference: UUID?) -> String? {
+            ReceiptBinding.resolve([legacy,next], owner:owner, product:"weekly", token:reference,
+                                   transaction:"101", original:nil, signedDate:nil)?.purchase
+        }
+        XCTAssertEqual(lookup("a",token),"first")
+        XCTAssertNil(lookup("b",token))
+        XCTAssertNil(lookup("a",nil))
+        legacy.confirmed = ["101"]
+        XCTAssertEqual(lookup("a",nil),"first")
+        XCTAssertNil(lookup("a",next.uuid))
+    }
+
+    func testSwitchRequiresOneMatchingOrderAndVerifiedPurchaseDate() {
+        let time = Date(timeIntervalSince1970:1_700_000_000)
+        let weekly = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"one",
+                                    sandbox:true, original:"100", transaction:"100")
+        var change = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"two",
+                                    sandbox:true, switchFrom:"100", requested:time)
+        let duplicate = ReceiptBinding(uuid:UUID(), owner:"a", product:"monthly", purchase:"three",
+                                       sandbox:true, switchFrom:"100", requested:time)
+        func match(_ date: Date?, original: String = "100", extra: [ReceiptBinding] = []) -> String? {
+            ReceiptBinding.resolve([weekly,change] + extra, owner:"a", product:"monthly", token:weekly.uuid,
+                                   transaction:"102", original:original, signedDate:date)?.purchase
+        }
+        XCTAssertNil(match(nil))
+        XCTAssertNil(match(time.addingTimeInterval(-1)))
+        XCTAssertNil(match(time, original:"999"))
+        XCTAssertNil(match(time, extra:[duplicate]))
+        XCTAssertEqual(match(time),"two")
+        change.failure = "canceled"
+        XCTAssertNil(match(time))
+    }
+
+    func testRenewalDoesNotUseTheLatestUnrelatedOrder() {
+        let original = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"one",
+                                      sandbox:true, original:"100", transaction:"101", confirmed:["101"])
+        let unrelated = ReceiptBinding(uuid:UUID(), owner:"a", product:"weekly", purchase:"two", sandbox:true)
+        let renewed = ReceiptBinding.resolve([original,unrelated], owner:"a", product:"weekly", token:nil,
+                                             transaction:"102", original:"100", signedDate:Date())
+        XCTAssertEqual(renewed?.purchase,"one")
+        XCTAssertFalse(renewed?.knows("102") ?? true)
+        XCTAssertTrue(renewed?.knows("101") == true)
+    }
+
+    @MainActor func testOrderAcknowledgementAllowsEmptyDataOnlyOnServiceSuccess() async throws {
+        let gateway = Gateway()
+        defer { gateway.close() }
+        let url = try XCTUnwrap(URL(string:"https://example.invalid"))
+        let ok = try XCTUnwrap(HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil))
+        let failed = try XCTUnwrap(HTTPURLResponse(url:url,statusCode:500,httpVersion:nil,headerFields:nil))
+        let route = "/app-api/flow/rights-order/buySuccess"
+        let success = Data(#"{"code":0,"data":null}"#.utf8)
+        XCTAssertNoThrow(try gateway.unpack(success,ok,route:route))
+        XCTAssertNoThrow(try gateway.unpack(Data(#"{"code":0}"#.utf8),ok,route:route))
+        XCTAssertThrowsError(try gateway.unpack(Data(#"{"code":400,"data":true}"#.utf8),ok,route:route))
+        XCTAssertThrowsError(try gateway.unpack(success,failed,route:route))
     }
 
     func testOfflineVideoMatchesFileContentsEvenWithIncorrectSuffix() throws {
