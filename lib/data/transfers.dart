@@ -229,7 +229,7 @@ class TransferQueue {
   }
 
   // Retry only the inconclusive read, never a picker, S3 request or write.
-  Future<void> _refreshForUpload([Transfer? job]) async {
+  Future<void> refreshForUpload([Transfer? job]) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       var reading = UploadCheck.account;
       try {
@@ -326,7 +326,7 @@ class TransferQueue {
 
   Future<void> upload(List<Entry> files, int parent, {Transfer? retry}) async {
     if (files.isEmpty) throw const Issue('Select files to upload.');
-    await _refreshForUpload();
+    await refreshForUpload();
     final plan = uploadPlan(files, parent);
     if (plan.total > plan.available) throw Issue.space;
     for (final file in plan.fresh) {
@@ -505,7 +505,7 @@ class TransferQueue {
       return;
     }
     Future<void> preflight() async {
-      await _refreshForUpload(job);
+      await refreshForUpload(job);
       desk.checkTarget(job.target);
       _checkUploadFile(e);
       if (e.size! > _available) throw Issue.space;

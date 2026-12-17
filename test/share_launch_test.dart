@@ -29,6 +29,8 @@ void main() {
   final createdFolders = <Map<String, Object>>[];
   int? selectedBytes;
   int bindings = 0;
+  int rewardRequests = 0;
+  bool rewardEarned = false;
   final workspace = {'record': {}, 'stars': [], 'links': {}};
   Future<Object?> Function(String)? detail;
   Future<void> start(
@@ -36,15 +38,22 @@ void main() {
     String? initial,
     bool waitingForAd = false,
     bool free = false,
+    bool rewardAvailable = false,
   }) async {
     final session = {
       ...profile,
+      'maxBytes': 200,
+      'rate': 37500,
+      'rewardAvailable': rewardAvailable,
+      'reward': 20,
       if (free) 'member': false,
       if (waitingForAd) ...{'member': false, 'launchPending': true},
     };
     drive.clear();
     selectedBytes = null;
     bindings = 0;
+    rewardRequests = 0;
+    rewardEarned = false;
     interstitials.clear();
     pickedSources.clear();
     localFiles.clear();
@@ -73,6 +82,14 @@ void main() {
         case 'interstitial':
           interstitials.add(args['trigger'] as String);
           return null;
+        case 'reward':
+          rewardRequests++;
+          if (rewardEarned) {
+            session['capacity'] = 120;
+            session['rewardAvailable'] = false;
+            session['rewardsExhausted'] = true;
+          }
+          return session;
         case 'state':
         case 'start':
         case 'refresh':
@@ -294,6 +311,72 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('low space offers Plus and a reward without reimporting', (
+    tester,
+  ) async {
+    await start(tester, free: true, rewardAvailable: true);
+    final context = tester.element(find.byType(Library));
+    final desk = watch(context);
+    localFiles.add({
+      'id': 'device:video',
+      'name': 'ScreenRecording.mp4',
+      'local': 'Local/ScreenRecording.mp4',
+      'size': 120,
+    });
+    unawaited(pickFiles(context, desk, target: 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Videos from Photos'));
+    await tester.pumpAndSettle();
+    expect(find.text('More space needed'), findsOneWidget);
+    expect(find.text('120 B required  ·  100 B available'), findsOneWidget);
+    expect(find.text('See Plus plans'), findsOneWidget);
+    expect(find.text('Continue and upload'), findsNothing);
+    await tester.tap(find.text('Watch an ad for 20 B'));
+    await tester.pumpAndSettle();
+    expect(find.text('More space needed'), findsOneWidget);
+    expect(desk.storage.available, 100);
+    rewardEarned = true;
+    await tester.tap(find.text('Watch an ad for 20 B'));
+    await tester.pumpAndSettle();
+    expect(rewardRequests, 2);
+    expect(find.text('Ready to upload'), findsOneWidget);
+    expect(find.text('Continue and upload'), findsOneWidget);
+    expect(find.text('Watch an ad for 20 B'), findsNothing);
+    expect(desk.transfers.jobs, isEmpty);
+    expect(pickedSources, ['photos']);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(desk.picking, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a reward can leave a share short of space without binding', (
+    tester,
+  ) async {
+    await start(tester, free: true, rewardAvailable: true);
+    selectedBytes = 130;
+    detail = (_) async => {
+      'name': 'Notes.txt',
+      'landingPage': 'notes',
+      'isFolder': false,
+      'fileSize': 130,
+    };
+    await open(tester, 1, 'notes');
+    await tester.tap(find.text('Save 1 item'));
+    await tester.pumpAndSettle();
+    rewardEarned = true;
+    await tester.tap(find.text('Watch an ad for 20 B'));
+    await tester.pumpAndSettle();
+    expect(find.text('130 B required  ·  120 B available'), findsOneWidget);
+    expect(find.text('See Plus plans'), findsOneWidget);
+    expect(find.textContaining('Daily ad rewards used'), findsOneWidget);
+    expect(find.text('Watch an ad for 20 B'), findsNothing);
+    expect(find.text('Continue and save'), findsNothing);
+    expect(bindings, 0);
+    expect(interstitials, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('retrying an unknown quota reuses the imported video', (
     tester,
   ) async {
@@ -317,11 +400,13 @@ void main() {
     drive.single['fileSize'] = 100;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.text('Upload limit'), findsOneWidget);
+    expect(find.text('More space needed'), findsOneWidget);
+    expect(find.text('See Plus plans'), findsNothing);
+    expect(find.textContaining('Watch an ad'), findsNothing);
     expect(pickedSources, ['photos']);
     expect(desk.devices, hasLength(1));
     expect(desk.transfers.jobs, isEmpty);
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(desk.picking, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());

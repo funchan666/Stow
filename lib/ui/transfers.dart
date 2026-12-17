@@ -288,7 +288,19 @@ class _TransfersState extends State<Transfers> {
           job.cancelled ? null : () => d.run(() => d.transfers.cancel(job)),
         )
       else if (!done && d.online)
-        link('Try again', () => d.run(() => d.transfers.retry(job)))
+        link('Try again', () async {
+          if (job.uploading) {
+            await queueUpload(
+              context,
+              d,
+              [job.item],
+              job.target,
+              retryJob: job,
+            );
+          } else {
+            await d.run(() => d.transfers.retry(job));
+          }
+        })
       else if (saved != null)
         link('Open', () => d.run(() => _openSaved(d, job, saved)))
       else if (shareFile != null) ...[

@@ -142,13 +142,11 @@ Future<void> lockedFile(BuildContext c, Desk d, Entry file) async {
       const Text(
         'Free up space to unlock this item. It still counts toward your storage.',
       ),
-      primary('Manage space', () => Navigator.pop(ctx, 'manage')),
-      if (watch(ctx).member == false)
-        primary(
-          'See Plus plans',
-          () => Navigator.pop(ctx, 'plus'),
-          secondary: true,
-        ),
+      ..._spaceUpgrades(ctx, watch(ctx)),
+      if (d.member == false)
+        link('Manage space', () => Navigator.pop(ctx, 'manage'))
+      else
+        primary('Manage space', () => Navigator.pop(ctx, 'manage')),
       if (file.node != null)
         link(
           'Delete from My drive',
@@ -161,8 +159,17 @@ Future<void> lockedFile(BuildContext c, Desk d, Entry file) async {
   if (!c.mounted || !d.active) return;
   if (choice == 'manage') {
     await go(c, const Browser(parent: 0, title: 'My drive'));
-  } else if (choice == 'plus') {
-    await go(c, const PlusPage(), 'plus');
+  } else if (choice == 'plus' || choice == 'reward') {
+    await d.run(() async {
+      if (choice == 'plus') {
+        await go(c, const PlusPage(), 'plus');
+      } else {
+        await d.account('reward');
+      }
+      if (!d.active) return;
+      await d.account('refresh');
+      await d.reload();
+    });
   } else if (choice == 'delete') {
     await d.run(() => deleteItem(c, d, file));
   }

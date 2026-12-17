@@ -129,10 +129,12 @@ Future<bool> queueUpload(
   Transfer? retryJob,
 }) async {
   var reviewSpace = false;
+  var recheck = false;
   bool visible() => c.mounted && d.active && ModalRoute.isCurrentOf(c) == true;
   while (d.active) {
     try {
       if (reviewSpace) {
+        if (recheck) await d.transfers.refreshForUpload();
         if (!visible() || app(c).pending != null) return false;
         final plan = d.transfers.uploadPlan(files, target);
         final choice = await panel<String>(
@@ -148,13 +150,13 @@ Future<bool> queueUpload(
             onContinue: () => Navigator.pop(ctx, 'upload'),
           ),
         );
-        if (!visible() || choice == null || app(c).pending != null) return false;
+        if (!visible() || choice == null || app(c).pending != null)
+          return false;
         if (choice != 'upload') {
           if (choice == 'plus') await go(c, const PlusPage(), 'plus');
           if (choice == 'reward') await d.account('reward');
           if (!visible() || app(c).pending != null) return false;
-          await d.account('refresh');
-          await d.reload();
+          recheck = true;
           continue;
         }
       }
@@ -171,6 +173,7 @@ Future<bool> queueUpload(
       }
       if (error == Issue.space) {
         reviewSpace = true;
+        recheck = false;
         continue;
       }
       if (error is UploadCheck) {
@@ -184,6 +187,7 @@ Future<bool> queueUpload(
         if (!retry || !c.mounted || ModalRoute.isCurrentOf(c) != true) {
           return false;
         }
+        recheck = true;
         continue;
       }
       if (error is! UploadRestriction) {
