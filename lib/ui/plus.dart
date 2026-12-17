@@ -48,9 +48,15 @@ Widget _spaceOptions(
   final action = uploading ? 'upload' : 'save';
   return stackOf([
     Text(fits ? 'Ready to $action' : 'More space needed', style: heading),
-    Text('${bytes(total)} required  ·  ${bytes(available)} available', style: strong),
+    Text(
+      '${bytes(total)} required  ·  ${bytes(available)} available',
+      style: strong,
+    ),
     if (queuedBytes > 0)
-      Text('Includes ${bytes(queuedBytes)} already in Transfers.', style: small),
+      Text(
+        'Includes ${bytes(queuedBytes)} already in Transfers.',
+        style: small,
+      ),
     Text(d.path(target), style: small),
     if (d.storage.available != available || d.member == null) ...[
       const Text('Your storage changed. Check available space again.'),
@@ -64,7 +70,11 @@ Widget _spaceOptions(
         _plusBenefits(),
         primary('See Plus plans', () => Navigator.pop(c, 'plus')),
       ],
-      primary('Continue and $action', onContinue, secondary: free && !uploading),
+      primary(
+        'Continue and $action',
+        onContinue,
+        secondary: free && !uploading,
+      ),
     ],
     link('Cancel', () => Navigator.pop(c)),
   ], gap: 12);

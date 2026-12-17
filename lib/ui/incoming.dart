@@ -403,23 +403,23 @@ class _IncomingState extends State<Incoming> {
         final bool saved;
         try {
           saved = await d.commit(
-          offer,
-          (key) {
-            if (mounted)
-              setState(
-                () => excluded.addAll(
-                  files.where((e) => e.virtual == key).map((e) => e.id),
-                ),
+            offer,
+            (key) {
+              if (mounted)
+                setState(
+                  () => excluded.addAll(
+                    files.where((e) => e.virtual == key).map((e) => e.id),
+                  ),
+                );
+            },
+            onConfirmed: () async {
+              if (!visible) return;
+              await app(context).interstitial(
+                d,
+                ModalRoute.of(context),
+                _InterstitialTrigger.saved,
               );
-          },
-          onConfirmed: () async {
-            if (!visible) return;
-            await app(context).interstitial(
-              d,
-              ModalRoute.of(context),
-              _InterstitialTrigger.saved,
-            );
-          },
+            },
           );
         } on Issue catch (error) {
           if (error != Issue.space) rethrow;
