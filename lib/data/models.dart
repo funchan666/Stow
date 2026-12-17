@@ -107,6 +107,7 @@ class Entry {
     this.folder = false,
     this.node,
     this.parent,
+    this.flowId,
     this.source,
     this.virtual,
     this.aliases = const {},
@@ -127,7 +128,7 @@ class Entry {
   final int? node, parent;
   final bool folder, personal;
   bool isMovie;
-  final String? source, virtual, mime, local, sort, token, coverHint;
+  final String? flowId, source, virtual, mime, local, sort, token, coverHint;
   final Set<String> aliases;
   final DateTime? date;
   String? file, stream, cover;
@@ -282,11 +283,17 @@ class Entry {
       folder: folder,
       node: node,
       parent: parent,
+      flowId: cloud ? text(row['flowNetDiskId']) : null,
       source: source,
       virtual: save,
       coverHint: cloud && !folder ? code(raw['externalLinks']) : null,
       aliases: aliases,
-      size: count(row['fileSize']),
+      size: count(
+        row['fileSize'] ??
+            (cloud && (raw['id'] == null || count(raw['id']) == node)
+                ? raw['fileSize']
+                : null),
+      ),
       date: dateOf(row['createTime']),
       mime: (text(row['mimeType']) ?? text(raw['mimeType']))?.toLowerCase(),
       sort: text(extra['sortOrder']),
@@ -326,6 +333,7 @@ class Entry {
       name: requiredText(m['name']),
       node: count(m['node']),
       parent: count(m['parent']),
+      flowId: text(m['flowId']),
       folder: m['folder'] == true,
       personal: m['personal'] == true,
       source: text(m['source']),
@@ -350,6 +358,7 @@ class Entry {
     'name': name,
     'node': node,
     'parent': parent,
+    if (flowId != null) 'flowId': flowId,
     'folder': folder,
     'personal': personal,
     'source': source,

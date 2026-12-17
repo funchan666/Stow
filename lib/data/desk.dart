@@ -84,6 +84,7 @@ class Desk extends ChangeNotifier {
   Completer<void>? _writeDone;
   String? problem, localIssue, collectionIssue;
   int revision = 0, _generation = 0;
+  int? createdFolderId;
   Future<void>? _loading;
   Timer? _timer;
   bool workspaceReady = false;
@@ -324,7 +325,10 @@ class Desk extends ChangeNotifier {
     return File(profile['root'] + '/' + relative);
   }
 
-  Future<List<Entry>> pick({int? target, String source = 'files'}) async {
+  Future<List<Entry>> pick({
+    String source = 'files',
+    Future<bool> Function(List<Entry>)? upload,
+  }) async {
     if (picking) return const [];
     picking = true;
     changed();
@@ -341,8 +345,8 @@ class Desk extends ChangeNotifier {
       if (items.length != names.length)
         throw const Issue('Check your local files. No uploads started.');
       await mark(items);
-      if (target != null) {
-        await transfers.upload(items, target);
+      if (upload != null) {
+        if (!await upload(items)) return const [];
       } else {
         message('Saved on this device');
       }
@@ -357,11 +361,16 @@ class Desk extends ChangeNotifier {
     storage = Storage(inventory, verified ? capacity : null);
   }
 
-  void invalidate() {
-    verified = false;
+  void _advanceDrive({int? createdFolder}) {
     _generation++;
     _loading = null;
+    createdFolderId = createdFolder;
     revision++;
+  }
+
+  void invalidate() {
+    verified = false;
+    _advanceDrive();
     _storage();
     changed();
   }
@@ -373,6 +382,43 @@ class Desk extends ChangeNotifier {
     });
   }
 
+  // A new upload can have no short link. createFile has already verified the
+  // node, parent and byte count before the queue saves either of these IDs.
+  void _restoreFileSizes(Map<int, Entry> index) {
+    for (final job in transfers.jobs) {
+      if (!job.uploading) continue;
+      final id = job.state == 'complete'
+          ? job.ecloudId
+          : count(job.checkpoint['ecloudId']);
+      final item = index[id];
+      if (item == null || item.folder || item.parent != job.target) continue;
+      item.size ??= job.item.size;
+    }
+
+    // Several saves may reference the same file. Recover only unambiguous
+    // byte counts and still charge each independent save to its own node.
+    String? key(Entry file) {
+      if (file.flowId != null && file.flowId != '0')
+        return 'flow:${file.flowId}';
+      return file.source == null ? null : 'link:${file.source}';
+    }
+
+    final sizes = <String, int?>{};
+    final files = index.values.where((e) => !e.folder);
+    for (final file in files) {
+      final source = key(file);
+      if (source == null || file.size == null) continue;
+      sizes.update(
+        source,
+        (old) => old == file.size ? old : null,
+        ifAbsent: () => file.size,
+      );
+    }
+    for (final file in files) {
+      file.size ??= sizes[key(file)];
+    }
+  }
+
   Future<void> _fetch(int generation) async {
     if (!online) throw Issue.refresh;
     final items = await api.tree();
@@ -382,6 +428,7 @@ class Desk extends ChangeNotifier {
       if (previous == null ||
           item.folder ||
           previous.folder ||
+          previous.flowId != item.flowId ||
           previous.source != item.source ||
           previous.lookup != item.lookup)
         continue;
@@ -415,7 +462,9 @@ class Desk extends ChangeNotifier {
       if (old?.lookup == item.lookup && old?.source == item.source)
         item.cover = old?.cover;
     }
-    inventory = {for (final e in items) e.node!: e};
+    final index = {for (final e in items) e.node!: e};
+    if (items.any((e) => !e.folder && e.size == null)) _restoreFileSizes(index);
+    inventory = index;
     verified = true;
     problem = null;
     _storage();
@@ -586,12 +635,56 @@ class Desk extends ChangeNotifier {
     }
   }
 
+  Future<void> _createFolder(String name, int parent) async {
+    if (name.isEmpty) throw const Issue('Enter a name.');
+    if (!online) throw const Issue('Sign in to use My drive.');
+    if (parent != 0 && (!verified || !inventory.containsKey(parent))) {
+      await reload();
+    }
+    checkTarget(parent);
+    final result = await api.post('resource/folder', {
+      'parentId': parent,
+      'name': name,
+    });
+    final row = fields(result);
+    final id = count(row['id']);
+    Entry? folder;
+    if (id != null && id > 0 && id != parent) {
+      try {
+        folder = Entry.read(row, cloud: true);
+      } on Issue {
+        // A partial acknowledgement is safe to look up by ID. Never repeat
+        // the POST or assume an existing folder with the same name is ours.
+        try {
+          final siblings = await api.tree(parent: parent);
+          folder = siblings.where((e) => e.node == id).firstOrNull;
+        } on Exception {
+          api.check();
+        }
+      }
+    }
+    if (folder == null || !folder.personal || folder.parent != parent) {
+      invalidate();
+      throw const Issue('Couldn’t confirm the new folder. Check My drive before trying again.');
+    }
+    // A confirmed empty personal folder changes no byte totals. Supersede
+    // older reads without making this write depend on a full drive refresh.
+    _advanceDrive(createdFolder: folder.node);
+    inventory = {...inventory, folder.node!: folder};
+    changed();
+    message('Folder created in ${path(parent)}');
+  }
+
   Future<void> change(
     String action, {
     Entry? item,
     String title = '',
     int parent = 0,
   }) => write(() async {
+    if (action == 'folder') {
+      await _createFolder(title.trim(), parent);
+      return;
+    }
     if (action == 'delete' && item?.local != null) {
       final e = item!;
       if (transfers.jobs.any((j) => j.pending && j.item.id == e.id))
@@ -637,5 +730,5 @@ class Desk extends ChangeNotifier {
     }
     if (action == 'delete' && item != null && isStar(item))
       await toggleStar(item);
-  });
+  }, wait: action == 'folder');
 }

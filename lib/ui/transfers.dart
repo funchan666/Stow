@@ -264,6 +264,10 @@ class _TransfersState extends State<Transfers> {
         ? uploaded
         : null;
     final details = [
+      if (done && job.uploading && job.uploadedParts != null)
+        job.uploadedParts == 0
+            ? 'Instant upload'
+            : '${quantity(job.uploadedParts!, 'part')} uploaded',
       if (!done && !running) job.uploading ? 'Upload' : 'Download',
       if (job.state == 'failed') 'Failed',
       if (job.state == 'stopped') 'Stopped',

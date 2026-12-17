@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:xml/xml.dart';
 import 'gateway.dart';
 import 'models.dart';
@@ -15,6 +16,12 @@ class MultipartUpload {
   final void Function(String phase, int sent) progress;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 40);
   bool _cancelled = false;
+
+  // Never log file names, hashes, session IDs, object keys or signed URLs.
+  void _trace(String stage) {
+    if (kDebugMode) debugPrint('StowUpload $stage');
+  }
+
   void stop() {
     _cancelled = true;
     _client.close(force: true);
@@ -148,8 +155,10 @@ class MultipartUpload {
       throw const Issue('The local file changed during transfer.');
   }
 
-  Future<void> _parts(File file, int size, String key, Json info) async {
+  Future<int> _parts(File file, int size, String key, Json info) async {
     if (info['initMethod'] != 'POST') throw Issue.invalid;
+    progress('Starting upload', 0);
+    _trace('S3 POST initUrl');
     final initial = xmlResult(
       await _send('POST', info['initUrl']),
       'InitiateMultipartUploadResult',
@@ -164,6 +173,7 @@ class MultipartUpload {
     final block = partSize(size);
     final count = (size - 1) ~/ block + 1;
     final query = {'fileKey': key, 'uploadId': uploadId};
+    _trace('GET part/presign/get partCount=$count');
     final urls = signedParts(
       await _presign('part/presign/get', {...query, 'partCount': '$count'}),
       count,
@@ -183,8 +193,10 @@ class MultipartUpload {
           length: end - start,
         ),
       );
+      _trace('S3 PUT ${i + 1}/$count received ETag');
     }
     progress('Joining parts', size);
+    _trace('GET multipart/complete');
     final complete = mapOf(await _presign('complete', query));
     if (complete['completeMethod'] != 'POST') throw Issue.invalid;
     final xml = await _send(
@@ -193,6 +205,8 @@ class MultipartUpload {
       xml: completionXml(tags),
     );
     xmlResult(xml, 'CompleteMultipartUploadResult');
+    _trace('S3 POST completeUrl succeeded');
+    return tags.length;
   }
 
   Future<int> upload(
@@ -224,6 +238,7 @@ class MultipartUpload {
     if (checkpoint['md5'] != hash ||
         checkpoint['sessionId'] == null ||
         checkpoint['fileKey'] == null) {
+      _trace('GET s3/multipart/init/presign/get');
       final init = mapOf(
         await _presign('init/presign/get', {
           'fileName': item.name,
@@ -231,10 +246,16 @@ class MultipartUpload {
           'fileSize': '$size',
         }),
       );
+      final instant = init['InstantUpload'];
+      if (instant is! bool) {
+        _trace('init missing a boolean InstantUpload, stopping');
+        throw Issue.invalid;
+      }
+      _trace('init InstantUpload=$instant');
       final key = requiredText(init['fileKey']),
           session = requiredText(init['sessionId']);
-      if (init['InstantUpload'] is! bool) throw Issue.invalid;
-      if (init['InstantUpload'] == false) await _parts(file, size, key, init);
+      // Only an explicit instant hit can bypass S3, even for a small file.
+      final uploadedParts = instant ? 0 : await _parts(file, size, key, init);
       if ((await file.stat()).modified != before.modified)
         throw const Issue('The local file changed during transfer.');
       checkpoint
@@ -243,15 +264,21 @@ class MultipartUpload {
           'md5': hash,
           'sessionId': session,
           'fileKey': key,
-          'confirmed': init['InstantUpload'],
+          'uploadedParts': uploadedParts,
+          'confirmed': instant,
         });
       await persist();
+    } else {
+      _trace(
+        'Retry from saved upload session, confirmed=${checkpoint['confirmed'] == true}',
+      );
     }
     final session = requiredText(checkpoint['sessionId']),
         key = requiredText(checkpoint['fileKey']);
     check();
     if (checkpoint['confirmed'] != true) {
       progress('Confirming upload', size);
+      _trace('POST s3/tvm/complete');
       final confirmed = await api.post('s3/tvm/complete', {
         'sessionId': session,
         'fileKey': key,
@@ -269,6 +296,7 @@ class MultipartUpload {
       check();
       await preflight();
       check();
+      _trace('POST net-disk/createFile');
       final result = mapOf(
         await api.post('net-disk/createFile', {
           'parentId': parent,

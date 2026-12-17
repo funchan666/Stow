@@ -117,50 +117,55 @@ Future<int?> destination(
 Future<bool> queueUpload(
   BuildContext c,
   Desk d,
-  Future<bool> Function() add,
+  List<Entry> files,
+  int target,
 ) async {
-  try {
-    return await add();
-  } catch (error) {
-    if (!c.mounted || !d.active || ModalRoute.isCurrentOf(c) != true) {
-      d.report(error);
-      return false;
-    }
-    if (error is PlatformException && error.code == 'device-space') {
-      await panel<void>(
+  while (d.active) {
+    try {
+      await d.transfers.upload(files, target);
+      return true;
+    } catch (error) {
+      if (!c.mounted || !d.active || ModalRoute.isCurrentOf(c) != true) {
+        d.report(error);
+        return false;
+      }
+      if (error is UploadCheck) {
+        final retry = await confirm(
+          c,
+          'Upload couldn’t start',
+          '${error.message} Your selection is saved on this device.',
+          'Try again',
+          danger: false,
+        );
+        if (!retry || !c.mounted || ModalRoute.isCurrentOf(c) != true) {
+          return false;
+        }
+        continue;
+      }
+      if (error != Issue.space && error is! UploadRestriction) {
+        d.report(error);
+        return false;
+      }
+      final plans = await panel<bool>(
         c,
-        'Not enough device storage',
+        'Upload limit',
         (ctx) => stackOf([
-          const Text(
-            'Free up space on this device and try again. Check Files for items already imported.',
+          Text(explain(error), style: strong),
+          Text(
+            'Your files are still on this device. Choose them again from Files when you’re ready.',
+            style: small,
           ),
-          primary('OK', () => Navigator.pop(ctx)),
+          if (watch(ctx).member == false)
+            primary('See Plus plans', () => Navigator.pop(ctx, true)),
+          link('Close', () => Navigator.pop(ctx, false)),
         ]),
       );
+      if (plans == true && c.mounted && d.active)
+        await go(c, const PlusPage(), 'plus');
       return false;
     }
-    if (error != Issue.space && error is! UploadRestriction) {
-      d.report(error);
-      return false;
-    }
-    final plans = await panel<bool>(
-      c,
-      'Upload limit',
-      (ctx) => stackOf([
-        Text(explain(error), style: strong),
-        Text(
-          'Your files are still on this device. Choose them again from Files when you’re ready.',
-          style: small,
-        ),
-        if (watch(ctx).member == false)
-          primary('See Plus plans', () => Navigator.pop(ctx, true)),
-        link('Close', () => Navigator.pop(ctx, false)),
-      ]),
-    );
-    if (plans == true && c.mounted && d.active)
-      await go(c, const PlusPage(), 'plus');
-    return false;
   }
+  return false;
 }
 
 Future<List<Entry>> pickFiles(BuildContext c, Desk d, {int? target}) async {
@@ -186,12 +191,36 @@ Future<List<Entry>> pickFiles(BuildContext c, Desk d, {int? target}) async {
       !d.active ||
       ModalRoute.isCurrentOf(c) != true)
     return const [];
-  List<Entry> items = const [];
-  final added = await queueUpload(c, d, () async {
-    items = await d.pick(target: target, source: source);
-    return items.isNotEmpty;
-  });
-  if (added &&
+  final List<Entry> items;
+  try {
+    items = await d.pick(
+      source: source,
+      upload: target == null
+          ? null
+          : (files) => queueUpload(c, d, files, target),
+    );
+  } catch (error) {
+    if (error is PlatformException &&
+        error.code == 'device-space' &&
+        c.mounted &&
+        d.active &&
+        ModalRoute.isCurrentOf(c) == true) {
+      await panel<void>(
+        c,
+        'Not enough device storage',
+        (ctx) => stackOf([
+          const Text(
+            'Free up space on this device and try again. Check Files for items already imported.',
+          ),
+          primary('OK', () => Navigator.pop(ctx)),
+        ]),
+      );
+    } else {
+      d.report(error);
+    }
+    return const [];
+  }
+  if (items.isNotEmpty &&
       target != null &&
       d.active &&
       c.mounted &&
@@ -204,10 +233,7 @@ Future<List<Entry>> pickFiles(BuildContext c, Desk d, {int? target}) async {
 Future<bool> uploadFiles(BuildContext c, Desk d, List<Entry> files) async {
   final target = await destination(c, d, 'Upload to');
   if (target == null || !c.mounted || !d.active) return false;
-  return queueUpload(c, d, () async {
-    await d.transfers.upload(files, target);
-    return true;
-  });
+  return queueUpload(c, d, files, target);
 }
 
 String downloadLabel(Desk d, Entry file) {

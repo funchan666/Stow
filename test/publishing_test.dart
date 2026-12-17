@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:xml/xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stow/data/desk.dart';
@@ -21,6 +25,11 @@ class UploadApi extends Gateway {
   final calls = <String>[];
   dynamic confirm;
   Json overrides = {};
+  Json init = {'InstantUpload': true};
+  String fileName = 'abc.txt';
+  int size = 3;
+  String hash = '900150983cd24fb0d6963f7d28e17f72';
+  int parts = 1;
 
   @override
   Future<dynamic> request(
@@ -33,15 +42,31 @@ class UploadApi extends Gateway {
     switch (route) {
       case 's3/multipart/init/presign/get':
         expect(method, 'GET');
-        expect(query, {
-          'fileName': 'abc.txt',
-          'md5': '900150983cd24fb0d6963f7d28e17f72',
-          'fileSize': '3',
-        });
+        expect(query, {'fileName': fileName, 'md5': hash, 'fileSize': '$size'});
         return {
           'fileKey': 'objects/abc.txt',
           'sessionId': 'reuse',
-          'InstantUpload': true,
+          'initUrl': 'https://storage.invalid/init',
+          'initMethod': 'POST',
+          ...init,
+        };
+      case 's3/multipart/part/presign/get':
+        expect(method, 'GET');
+        expect(query, {
+          'fileKey': 'objects/abc.txt',
+          'uploadId': 's3-id',
+          'partCount': '$parts',
+        });
+        return [
+          for (var n = parts; n > 0; n--)
+            {'partNumber': '$n', 'url': 'https://storage.invalid/$n'},
+        ];
+      case 's3/multipart/complete':
+        expect(method, 'GET');
+        expect(query, {'fileKey': 'objects/abc.txt', 'uploadId': 's3-id'});
+        return {
+          'completeMethod': 'POST',
+          'completeUrl': 'https://storage.invalid/merge',
         };
       case 's3/tvm/complete':
         expect(method, 'POST');
@@ -53,19 +78,99 @@ class UploadApi extends Gateway {
           'parentId': 17,
           'sessionId': 'reuse',
           'url': 'objects/abc.txt',
-          'fileName': 'abc.txt',
+          'fileName': fileName,
           'coverFile': false,
         });
         return {
           'ecloudId': largeId.toString(),
           'id': 'flow-id',
-          'fileSize': 3,
+          'fileSize': size,
           'parentId': 17,
           ...overrides,
         };
       default:
         fail('Unexpected route $route');
     }
+  }
+}
+
+// Exercise the actual signed-request code without contacting an S3 bucket.
+class _Storage extends Fake implements HttpClient {
+  _Storage(this.api);
+  final UploadApi api;
+  final lengths = <int>[];
+  bool failMerge = false;
+  @override
+  Duration? connectionTimeout;
+  @override
+  void close({bool force = false}) {}
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    expect(url.host, 'storage.invalid');
+    api.calls.add('$method ${url.path}');
+    return _Request(this, url.path);
+  }
+}
+
+class _Headers extends Fake implements HttpHeaders {
+  _Headers([this.etag]);
+  final String? etag;
+  @override
+  ContentType? contentType;
+  @override
+  String? value(String name) => name == 'etag' ? etag : null;
+}
+
+class _Response extends Fake implements HttpClientResponse {
+  _Response(this.xml, [String? tag]) : headers = _Headers(tag);
+  final String xml;
+  @override
+  final _Headers headers;
+  @override
+  int get statusCode => 200;
+  @override
+  Stream<List<int>> timeout(
+    Duration timeLimit, {
+    void Function(EventSink<List<int>>)? onTimeout,
+  }) => Stream.value(utf8.encode(xml));
+}
+
+class _Request extends Fake implements HttpClientRequest {
+  _Request(this.storage, this.path);
+  final _Storage storage;
+  final String path;
+  final body = BytesBuilder(copy: false);
+  @override
+  final headers = _Headers();
+  @override
+  bool followRedirects = true;
+  @override
+  int contentLength = -1;
+  @override
+  void add(List<int> bytes) => body.add(bytes);
+  @override
+  Future<void> addStream(Stream<List<int>> stream) => stream.forEach(add);
+  @override
+  Future<HttpClientResponse> close() async {
+    expect(followRedirects, isFalse);
+    expect(body.length, contentLength);
+    if (path == '/init') {
+      expect(headers.contentType?.mimeType, 'application/octet-stream');
+      return _Response(
+        '<InitiateMultipartUploadResult><UploadId>s3-id</UploadId></InitiateMultipartUploadResult>',
+      );
+    }
+    if (path == '/merge') {
+      final xml = XmlDocument.parse(utf8.decode(body.takeBytes()));
+      expect(xml.findAllElements('ETag').map((e) => e.innerText), [
+        for (var n = 1; n <= storage.api.parts; n++) '"tag-$n"',
+      ]);
+      return _Response(
+        storage.failMerge ? '<Error/>' : '<CompleteMultipartUploadResult/>',
+      );
+    }
+    storage.lengths.add(contentLength);
+    return _Response('', '"tag-${path.substring(1)}"');
   }
 }
 
@@ -76,15 +181,21 @@ void main() {
   group('Upload confirmation', () {
     late UploadApi api;
     late MultipartUpload worker;
+    late _Storage storage;
     late Directory folder;
     late File file;
-    final item = Entry(id: 'device:abc.txt', name: 'abc.txt', size: 3);
+    late Entry item;
 
     setUp(() async {
       folder = await Directory.systemTemp.createTemp('stow-upload-');
       file = await File('${folder.path}/abc.txt').writeAsString('abc');
       api = UploadApi();
-      worker = MultipartUpload(api, () => 0, (_, _) {});
+      item = Entry(id: 'device:abc.txt', name: 'abc.txt', size: 3);
+      storage = _Storage(api);
+      worker = HttpOverrides.runZoned(
+        () => MultipartUpload(api, () => 0, (_, _) {}),
+        createHttpClient: (_) => storage,
+      );
     });
     tearDown(() async {
       worker.stop();
@@ -102,11 +213,98 @@ void main() {
     test(
       'InstantUpload goes directly to createFile and uses the full Ecloud ID',
       () async {
-        expect(await upload({}), largeId);
+        final checkpoint = <String, dynamic>{};
+        expect(await upload(checkpoint), largeId);
+        expect(checkpoint['uploadedParts'], 0);
         expect(api.calls, [
           's3/multipart/init/presign/get',
           'net-disk/createFile',
         ]);
+      },
+    );
+    for (final parts in [1, 2]) {
+      test(
+        'InstantUpload=false sends $parts part(s) and confirms before createFile',
+        () async {
+          const block = 8 * 1024 * 1024;
+          api.init = {'InstantUpload': false};
+          api.confirm = 'objects/abc.txt';
+          api.parts = parts;
+          if (parts == 2) {
+            final data = Uint8List(block + 3)..last = 1;
+            await file.writeAsBytes(data);
+            api.size = data.length;
+            item.size = data.length;
+            api.hash = md5.convert(data).toString();
+          }
+          final checkpoint = <String, dynamic>{};
+          expect(await upload(checkpoint), largeId);
+          expect(storage.lengths, [if (parts == 2) block, 3]);
+          expect(checkpoint['uploadedParts'], parts);
+          expect(api.calls, [
+            's3/multipart/init/presign/get',
+            'POST /init',
+            's3/multipart/part/presign/get',
+            'PUT /1',
+            if (parts == 2) 'PUT /2',
+            's3/multipart/complete',
+            'POST /merge',
+            's3/tvm/complete',
+            'net-disk/createFile',
+          ]);
+        },
+      );
+    }
+    test(
+      'Missing or malformed InstantUpload cannot authorize createFile',
+      () async {
+        for (final init in <Json>[
+          {},
+          {'InstantUpload': 'true'},
+          {'InstantUpload': 1},
+        ]) {
+          api.init = init;
+          await expectLater(upload({}), throwsA(isA<Issue>()));
+        }
+        expect(api.calls, everyElement('s3/multipart/init/presign/get'));
+      },
+    );
+    test('Failed S3 merge blocks confirmation and createFile', () async {
+      api.init = {'InstantUpload': false};
+      storage.failMerge = true;
+      final checkpoint = <String, dynamic>{};
+      await expectLater(upload(checkpoint), throwsA(isA<Issue>()));
+      expect(checkpoint, isEmpty);
+      expect(api.calls.last, 'POST /merge');
+      expect(api.calls, isNot(contains('net-disk/createFile')));
+    });
+    test(
+      'A merged upload retries confirmation without another init or PUT',
+      () async {
+        api.init = {'InstantUpload': false};
+        final checkpoint = <String, dynamic>{};
+        await expectLater(upload(checkpoint), throwsA(isA<Issue>()));
+        expect(api.calls.last, 's3/tvm/complete');
+        expect(checkpoint['confirmed'], false);
+        api.calls.clear();
+        api.confirm = 'objects/abc.txt';
+        expect(await upload(checkpoint), largeId);
+        expect(api.calls, ['s3/tvm/complete', 'net-disk/createFile']);
+        expect(checkpoint['uploadedParts'], 1);
+      },
+    );
+    test(
+      'Completed transfers preserve the upload method, including unknown history',
+      () {
+        for (final parts in <int?>[null, 0, 1, 2]) {
+          final job = Transfer(item, true, 17)
+            ..state = 'complete'
+            ..uploadedParts = parts;
+          final saved = job.stored();
+          if (parts == null)
+            expect(saved.containsKey('uploadedParts'), isFalse);
+          expect(Transfer.restore(saved).uploadedParts, parts);
+        }
       },
     );
     test(
@@ -412,6 +610,143 @@ void driveContract() {
       desk.dispose();
     });
   }
+
+  test(
+    'A fresh recording reaches S3 after an instant upload with no tree size',
+    () async {
+      setUpDrive();
+      final root = await Directory.systemTemp.createTemp('stow-recording-');
+      addTearDown(() => root.delete(recursive: true));
+      final api = UploadApi()
+        ..fileName = 'ScreenRecording.mp4'
+        ..init = {'InstantUpload': false}
+        ..confirm = 'objects/abc.txt';
+      final storage = _Storage(api);
+      final recording = Entry(
+        id: 'device:video',
+        name: api.fileName,
+        local: 'Local/${api.fileName}',
+        size: api.size,
+      );
+      desk.profile.addAll({'root': root.path, 'maxBytes': 12, 'rate': 37500});
+      final file = desk.localFile(recording);
+      await file.parent.create();
+      await file.writeAsString('abc');
+      desk.devices = [recording];
+      desk.transfers.jobs.add(
+        Transfer(Entry(id: 'device:old', name: 'old.mp4', size: 9), true, 0)
+          ..ecloudId = 1
+          ..uploadedParts = 0
+          ..state = 'complete',
+      );
+      final inventory = <Json>[
+        {'id': 1, 'parentId': 0, 'name': 'old.mp4', 'isFolder': false},
+        {'id': 17, 'parentId': 0, 'name': 'Recordings', 'isFolder': true},
+      ];
+      var refreshes = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'save') return null;
+        if (call.method == 'refresh') {
+          return {...desk.profile, 'member': ++refreshes == 1 ? null : false};
+        }
+        final args = mapOf(call.arguments);
+        final route = requiredText(args['route']);
+        if (route == 'resource/tree/page') {
+          return {'list': inventory, 'total': inventory.length};
+        }
+        final result = await api.request(
+          route,
+          method: args['method'],
+          query: Map<String, String>.from(args['query']),
+          body: args['body'],
+        );
+        if (route == 'net-disk/createFile') {
+          inventory.add({
+            'id': largeId.toString(),
+            'parentId': 17,
+            'name': api.fileName,
+            'isFolder': false,
+          });
+        }
+        return result;
+      });
+      final finished = Completer<void>();
+      desk.addListener(() {
+        final queue = desk.transfers;
+        if (!finished.isCompleted &&
+            queue.jobs.length == 2 &&
+            queue.current == null &&
+            !queue.jobs.last.pending) {
+          finished.complete();
+        }
+      });
+      await HttpOverrides.runZoned(() async {
+        await desk.transfers.upload([recording], 17);
+        await finished.future;
+      }, createHttpClient: (_) => storage);
+      final job = desk.transfers.jobs.last;
+      expect(job.state, 'complete', reason: job.reason);
+      expect(job.uploadedParts, 1);
+      expect(storage.lengths, [3]);
+      expect(
+        api.calls.where((s) => s.endsWith('init/presign/get')),
+        hasLength(1),
+      );
+      expect(api.calls.where((s) => s == 'net-disk/createFile'), hasLength(1));
+      expect(desk.storage.available, 0);
+    },
+  );
+
+  for (final missing in ['member', 'capacity']) {
+    test('Unknown $missing stops before init after one extra read', () async {
+      setUpDrive();
+      var reads = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'refresh');
+        reads++;
+        return {...desk.profile, missing: null};
+      });
+      final file = Entry(
+        id: 'device:clip.mp4',
+        name: 'clip.mp4',
+        local: 'Local/clip.mp4',
+        size: 3,
+      );
+      await expectLater(
+        desk.transfers.upload([file], 0),
+        throwsA(
+          missing == 'member' ? UploadCheck.account : UploadCheck.capacity,
+        ),
+      );
+      expect(reads, 2);
+      expect(desk.transfers.jobs, isEmpty);
+    });
+  }
+
+  test(
+    'Repeated saves count separately and conflicting sizes stay unknown',
+    () async {
+      setUpDrive();
+      Json item(int id, int? size) => {
+        'id': id,
+        'parentId': 0,
+        'name': 'video.mp4',
+        'isFolder': false,
+        'flowNetDiskId': '42',
+        'fileSize': size,
+      };
+      final inventory = [item(1, 4), item(2, null)];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return {'total': inventory.length, 'list': inventory};
+      });
+      await desk.reload();
+      expect(desk.storage.used, 8);
+      inventory.addAll([item(3, 2), item(4, null)]);
+      await desk.reload();
+      expect(desk.inventory[4]!.size, isNull);
+      expect(desk.storage.available, isNull);
+    },
+  );
 
   test('Search and pagination preserve the entire pasted text', () async {
     setUpDrive();

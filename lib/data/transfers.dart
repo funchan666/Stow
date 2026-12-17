@@ -4,6 +4,17 @@ class UploadRestriction extends Issue {
   const UploadRestriction(super.message);
 }
 
+enum UploadCheck implements Issue {
+  account('We couldn’t verify your account.'),
+  capacity('We couldn’t check your storage limit.'),
+  usage('We couldn’t confirm how much space is in use.'),
+  drive('We couldn’t refresh My drive.');
+
+  const UploadCheck(this.message);
+  @override
+  final String message;
+}
+
 String _uuid() {
   final random = math.Random.secure();
   final raw = List.generate(16, (_) => random.nextInt(256));
@@ -30,6 +41,8 @@ class Transfer {
   String? reason;
   Entry? output;
   int? ecloudId;
+  // Zero is an explicit instant hit. Older records have no upload path.
+  int? uploadedParts;
   bool cancelled = false;
   Json checkpoint = {};
   bool get pending => state == 'queued' || state == 'running';
@@ -45,6 +58,7 @@ class Transfer {
     t.done = count(row['transferred']) ?? 0;
     t.reason = text(row['reason']);
     t.ecloudId = count(row['ecloudId']);
+    t.uploadedParts = count(row['uploadedParts']);
     t.checkpoint = fields(row['checkpoint']);
     if (row['output'] != null) t.output = Entry.stored(mapOf(row['output']));
     if (t.pending) {
@@ -65,6 +79,7 @@ class Transfer {
     'total': total,
     'reason': reason,
     if (ecloudId != null) 'ecloudId': ecloudId,
+    if (uploadedParts != null) 'uploadedParts': uploadedParts,
     'output': output?.stored(),
     'checkpoint': checkpoint,
   };
@@ -201,33 +216,89 @@ class TransferQueue {
     await persist();
   }
 
+  UploadCheck? get _accountIssue {
+    if (!desk.online || desk.member == null) return UploadCheck.account;
+    if (desk.capacity == null) return UploadCheck.capacity;
+    return null;
+  }
+
+  int get _available {
+    final issue = _accountIssue;
+    if (issue != null) throw issue;
+    return desk.storage.available ?? (throw UploadCheck.usage);
+  }
+
+  // Retry only the inconclusive read, never a picker, S3 request or write.
+  Future<void> _refreshForUpload([Transfer? job]) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var reading = UploadCheck.account;
+      try {
+        if (attempt == 0 || _accountIssue != null) {
+          await desk.account('refresh');
+          if (job != null) _check(job);
+        }
+        if (_accountIssue == null) {
+          reading = UploadCheck.drive;
+          await desk.reload();
+          if (job != null) _check(job);
+        }
+      } on Exception catch (error) {
+        if (!desk.active || job?.cancelled == true) rethrow;
+        // A concurrent drive write invalidated the read, not this upload.
+        if (reading == UploadCheck.drive &&
+            error == Issue.cancelled &&
+            attempt == 0) {
+          continue;
+        }
+        if (kDebugMode) {
+          debugPrint('StowUpload preflight ${reading.name} read failed');
+        }
+        throw reading;
+      }
+      final issue =
+          _accountIssue ??
+          (desk.storage.available == null ? UploadCheck.usage : null);
+      if (issue == null) return;
+      if (kDebugMode) {
+        debugPrint(
+          'StowUpload preflight ${issue.name} unknown, read ${attempt + 1}',
+        );
+      }
+      if (!desk.online || attempt == 1) throw issue;
+    }
+  }
+
+  int _rateFor(int size) {
+    if (!desk.online || desk.member == null) throw UploadCheck.account;
+    if (desk.member == true) return 0;
+    final limit = requiredCount(desk.profile['maxBytes']);
+    final rate = requiredCount(desk.profile['rate']);
+    if (limit == 0 || rate == 0) {
+      throw const UploadRestriction(
+        'Uploads are unavailable on the free plan right now.',
+      );
+    }
+    if (size > limit) {
+      throw UploadRestriction(
+        'Free uploads are limited to ' + bytes(limit) + ' per file.',
+      );
+    }
+    return rate;
+  }
+
   void _allow(Entry e, int parent) {
-    if (!desk.online || desk.member == null || !e.device || e.folder)
-      throw Issue.refresh;
+    if (!e.device || e.folder)
+      throw const Issue('Select a file on this device.');
     desk.checkTarget(parent);
     final size = e.size ?? (throw Issue.invalid);
     MultipartUpload.partSize(size);
-    if (desk.member != true) {
-      final limit = requiredCount(desk.profile['maxBytes']);
-      if (limit == 0 || requiredCount(desk.profile['rate']) == 0) {
-        throw const UploadRestriction(
-          'Uploads are unavailable on the free plan right now.',
-        );
-      }
-      if (size > limit) {
-        throw UploadRestriction(
-          'Free uploads are limited to ' + bytes(limit) + ' per file.',
-        );
-      }
-    }
-    if (size > (desk.storage.available ?? (throw Issue.refresh)))
-      throw Issue.space;
+    _rateFor(size);
+    if (size > _available) throw Issue.space;
   }
 
   Future<void> upload(List<Entry> files, int parent, {Transfer? retry}) async {
     if (files.isEmpty) throw const Issue('Select files to upload.');
-    await desk.account('refresh');
-    await desk.reload();
+    await _refreshForUpload();
     for (final file in files) {
       _allow(file, parent);
       if (!desk.devices.any(
@@ -252,7 +323,7 @@ class TransferQueue {
       ...queued.map((t) => t.item.size),
       ...fresh.map((e) => e.size),
     ]);
-    if (need > (desk.storage.available ?? (throw Issue.refresh)))
+    if (need > _available)
       throw UploadRestriction(
         'Uploads need ' + bytes(need) + ' including queued files.',
       );
@@ -357,6 +428,7 @@ class TransferQueue {
       _check(job);
       if (job.uploading) {
         await _upload(job);
+        job.uploadedParts = count(job.checkpoint['uploadedParts']);
       } else {
         await desk.reload();
         _check(job);
@@ -419,22 +491,14 @@ class TransferQueue {
       return;
     }
     Future<void> preflight() async {
-      await desk.account('refresh');
-      await desk.reload();
-      _check(job);
+      await _refreshForUpload(job);
       _allow(e, job.target);
     }
 
     await preflight();
     final uploader = MultipartUpload(desk.api, () {
       _check(job);
-      if (desk.member == true) return 0;
-      if (desk.member == null ||
-          e.size! > requiredCount(desk.profile['maxBytes']))
-        throw Issue.refresh;
-      final rate = requiredCount(desk.profile['rate']);
-      if (rate <= 0) throw Issue.refresh;
-      return rate;
+      return _rateFor(e.size!);
     }, (phase, sent) => progress(job.id, sent, e.size, phase: phase));
     worker = uploader;
     await uploader.upload(

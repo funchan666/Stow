@@ -25,6 +25,7 @@ void main() {
   final drive = <Map<String, Object>>[];
   final interstitials = <String>[];
   final pickedSources = <String>[];
+  final localFiles = <Map<String, Object>>[];
   int? selectedBytes;
   int bindings = 0;
   final workspace = {'record': {}, 'stars': [], 'links': {}};
@@ -45,6 +46,7 @@ void main() {
     bindings = 0;
     interstitials.clear();
     pickedSources.clear();
+    localFiles.clear();
     requests.clear();
     confirmations.clear();
     detail = null;
@@ -62,10 +64,10 @@ void main() {
         case 'workspace':
           return workspace;
         case 'local':
-          return [];
+          return localFiles;
         case 'pick':
           pickedSources.add(args['source'] as String);
-          return [];
+          return [for (final file in localFiles) file['name']];
         case 'interstitial':
           interstitials.add(args['trigger'] as String);
           return null;
@@ -255,6 +257,39 @@ void main() {
       expect(find.byType(Transfers), findsNothing);
     }
     expect(pickedSources, ['photos', 'videoFiles']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('retrying an unknown quota reuses the imported video', (
+    tester,
+  ) async {
+    await start(tester);
+    final context = tester.element(find.byType(Library));
+    final desk = watch(context);
+    localFiles.add({
+      'id': 'device:video',
+      'name': 'ScreenRecording.mp4',
+      'local': 'Local/ScreenRecording.mp4',
+      'size': 10,
+    });
+    drive.add({'id': 7, 'parentId': 0, 'name': 'Other.mp4', 'isFolder': false});
+    unawaited(pickFiles(context, desk, target: 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Videos from Photos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Upload couldn’t start'), findsOneWidget);
+    expect(find.text('See Plus plans'), findsNothing);
+    expect(desk.transfers.jobs, isEmpty);
+    drive.single['fileSize'] = 100;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Upload limit'), findsOneWidget);
+    expect(pickedSources, ['photos']);
+    expect(desk.devices, hasLength(1));
+    expect(desk.transfers.jobs, isEmpty);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(desk.picking, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

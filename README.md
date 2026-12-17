@@ -53,7 +53,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 | 步骤 | 接口和处理 |
 | --- | --- |
-| 检查文件 | `GET s3/multipart/init/presign/get` 提交原文件名、流式计算的 MD5 和字节数。拒绝空文件。`InstantUpload` 为真时直接使用返回的会话和对象键建档。 |
+| 检查文件 | `GET s3/multipart/init/presign/get` 提交原文件名、流式计算的 MD5 和字节数。拒绝空文件。新上传仅在 `data.InstantUpload` 为布尔值 `true` 时复用会话和对象键直接建档。为 `false` 时即使只有一片也走完整流程，缺失或类型错误时停止。 |
 | 初始化及分片 | 常规上传向 `initUrl` 发起二进制类型的 POST，从 XML 读取 S3 的 `UploadId`。`GET s3/multipart/part/presign/get` 使用 `fileKey`、`uploadId` 和 `partCount`。逐片 PUT，校验编号并收集 ETag。 |
 | 合并与确认 | `GET s3/multipart/complete` 只签发地址。按分片编号升序 POST XML，检查合并结果，再登录调用 `POST s3/tvm/complete`。仅当响应对象键与上传对象匹配才继续。 |
 | 建档 | `POST net-disk/createFile` 发送 `parentId`、Ecloud 的 `sessionId`、`url` 对象键、`fileName` 和 `coverFile: false`。保留完整精度的 `ecloudId`，核对目录和字节数后刷新库存。成功后可在 Transfers 打开目录或发起分享。 |
@@ -62,9 +62,13 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 各上传入口成功入队后打开 Transfers，按当前任务、排队、需要处理和已完成分组。计算摘要和传输分片时可以继续管理云盘。建档前重新核对目标目录、权益与剩余容量，建档与目录核对期间串行处理写入。传完字节后仍显示确认阶段，完成核对后才提供分享。
 
+Transfers 的新完成记录显示 Instant upload 或实际上传的分片数，旧记录缺少该信息时不推断。Debug 日志可筛选 `StowUpload`，核对初始化结果、分片、合并、会话确认及建档。抓包时同时关注 Ecloud 和预签名 URL 的存储域名。分片合并后若确认失败，重试复用原会话。
+
 通过云盘访问检查后，预览可复用同一账户、同一节点的离线副本或已完成上传的本机原件。分享页也会用匹配的照片生成缩略图。清空已完成任务会移除依赖这些记录的关联，保留本机原件。分享成功后可展开所选清单、查看和复制链接或使用系统分享面板。历史接口只列短码时，优先使用当前账户保存的真实地址。若发行配置提供 `shareUrl`，按文档去除首尾空白后直接拼接短码。两者都缺失时仅支持复制短码和打开频道，不推断域名。
 
-Transfers 为前台串行队列，导入时先复制文件到本机，校验整批大小、排队占用与可用空间。中断任务等待手动重试，分片中断重新申请预签名。合并后保存会话检查点，建档已返回节点 ID 时只重查目录。取消会停止本机任务。文档未提供远端分片清理接口。若最后一次请求结果不明，先核对 My drive 或 Shared by me。
+导入时先复制文件到本机，再校验账号、整批大小、排队占用与可用空间。云盘单文件缺少大小时，可用当前账号已核对的建档记录或同源文件的一致大小补齐。账号或剩余空间暂时未知时自动复查一次，仍未确认时可点 Try again 复用原文件和目标目录。Debug 日志中的 `StowUpload preflight` 表示上传前检查，`init InstantUpload` 才是初始化接口返回的秒传结果。
+
+Transfers 为前台串行队列。中断任务等待手动重试，分片中断重新申请预签名。合并后保存会话检查点，建档已返回节点 ID 时只重查目录。取消会停止本机任务。文档未提供远端分片清理接口。若最后一次请求结果不明，先核对 My drive 或 Shared by me。
 
 免费上传仍优先读取 `quotaConfig` 中的 `uploadBytesPerSecond`、`uploadMaxBytes`、`activeLinkLimit`。缺省沿用沙盒的 37,500 B/s、单文件 100,000,000 字节和 3 条有效分享。新版文档未确认这三个字段及正式值。普通下载沿用 300 kb/s。
 
