@@ -38,6 +38,7 @@ void main() {
     WidgetTester tester, {
     String? initial,
     bool waitingForAd = false,
+    Future<void>? waitForDrive,
     bool free = false,
     bool rewardAvailable = false,
   }) async {
@@ -115,6 +116,7 @@ void main() {
             return detail?.call(code);
           }
           if (args['route'] == 'resource/tree/page') {
+            if (waitForDrive != null) await waitForDrive;
             return {'list': drive, 'total': drive.length};
           }
           if (args['route'] == 'land-page/info_by_links_list') return [];
@@ -629,6 +631,65 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  Future<void> finishLaunch(
+    WidgetTester tester, {
+    required bool newUser,
+    bool shown = false,
+  }) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('profile', {
+          ...profile,
+          'today': 'day-a',
+          'member': false,
+          'newUser': newUser,
+          'launchPending': false,
+          'launchAdShown': shown,
+        }),
+      ),
+      null,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  for (final newUser in [true, false]) {
+    testWidgets(
+      'a skipped ad leads to one full-screen guide before drive refresh (new=$newUser)',
+      (tester) async {
+        final driveReady = Completer<void>();
+        await start(tester, waitingForAd: true, waitForDrive: driveReady.future);
+        await finishLaunch(tester, newUser: newUser);
+        expect(find.byType(OfferPage), findsOneWidget);
+        expect(find.text(newUser ? 'Explore Plus' : 'See Plus plans'), findsOneWidget);
+        expect(find.byType(PlusPage), findsNothing);
+        await tester.tap(find.text(newUser ? 'Continue free' : 'Maybe later'));
+        driveReady.complete();
+        await tester.pumpAndSettle();
+        await finishLaunch(tester, newUser: newUser);
+        expect(find.byType(OfferPage), findsNothing);
+        expect(find.byType(Dock), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('closing an app open ad does not stack a guide', (tester) async {
+    await start(tester, waitingForAd: true);
+    await finishLaunch(tester, newUser: false, shown: true);
+    expect(find.byType(OfferPage), findsNothing);
+    expect(find.byType(Dock), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a shared link takes priority over an eligible guide', (tester) async {
+    await start(tester, waitingForAd: true, initial: 'A');
+    await finishLaunch(tester, newUser: true);
+    expect(find.byType(Incoming), findsOneWidget);
+    expect(find.byType(OfferPage), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('cold open, repeated delivery and reopening after background', (
     tester,

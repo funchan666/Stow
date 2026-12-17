@@ -117,6 +117,12 @@ struct AdFrequency {
     private let launchLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "AppOpen")
     private let interstitialLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Interstitial")
     private(set) var launchPending = true
+    // A failed load or presentation can yield to the guide. Closing a real ad cannot.
+    private var launchShownAt: Date?
+    var launchAdShownToday: Bool {
+        guard let launchShownAt else { return false }
+        return Calendar.current.isDateInToday(launchShownAt)
+    }
     private var launchTimer: Task<Void,Never>?
     private var launchRequest: Task<Void,Never>?
     private var consentUpdate: Task<Void,Error>?
@@ -454,7 +460,10 @@ struct AdFrequency {
         guard let desk, desk.online, (ad as AnyObject) === self.ad else { return }
         let now = Date()
         frequency.record(slot, at:now)
-        if slot == 1 { launchLog.info("App open impression recorded") }
+        if slot == 1 {
+            launchShownAt = now
+            launchLog.info("App open impression recorded")
+        }
         if slot == 3 {
             interstitialLog.notice("Impression recorded")
             // Start warming one replacement now. It still needs a new user
@@ -473,6 +482,7 @@ struct AdFrequency {
         responseID = nil
         presenting = false
         if slot == 1 {
+            if error == nil { launchShownAt = Date() }
             finishLaunch(error.map { "presentation failed, code \(($0 as NSError).code)" } ?? "dismissed")
         } else if slot == 3, let error {
             interstitialLog.notice("Presentation failed, code \((error as NSError).code)")

@@ -181,25 +181,40 @@ const _perks = [
   ('PlusQuiet', 'No ads', 'Browse and save without interruptions.'),
 ];
 
-Widget _benefits({bool full = false, bool includeSpace = false}) => stackOf([
-  for (final (icon, label, detail) in [
-    if (includeSpace) ('PineFolder', _plusStorageLabel, ''),
-    ..._perks,
-  ])
-    Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        art(icon, width: 38, height: 34),
-        const SizedBox(width: 14),
-        Expanded(
-          child: stackOf([
-            Text(label, style: strong),
-            if (full && detail.isNotEmpty) Text(detail, style: small),
-          ], gap: 3),
+Widget _benefits({bool guide = false, bool separate = false}) {
+  Widget benefit(String icon, String label, String detail) => Row(
+    children: [
+      art(icon, width: 38, height: 34),
+      const SizedBox(width: 13),
+      Expanded(
+        child: stackOf([
+          Text(label, style: strong),
+          if (guide) Text(detail, style: small),
+        ], gap: 2),
+      ),
+    ],
+  );
+
+  return stackOf([
+    for (final (icon, label, detail) in [
+      if (guide)
+        (
+          'PineFolder',
+          _plusStorageLabel,
+          'Keep more of your videos and files online.',
         ),
-      ],
-    ),
-], gap: full ? 18 : 12);
+      ..._perks,
+    ])
+      if (separate)
+        Container(
+          decoration: surface(paper, 18),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: benefit(icon, label, detail),
+        )
+      else
+        benefit(icon, label, detail),
+  ], gap: separate ? 10 : 14);
+}
 
 Widget _perkStrip() => LayoutBuilder(
   builder: (c, box) {
@@ -238,19 +253,33 @@ class OfferPage extends StatelessWidget {
   Widget introduction(Desk d, bool compact) {
     final base = count(d.profile['base']);
     return stackOf([
-      if (!compact) art('PlusCloud', height: 110),
-      Text(
-        'Room for your files.',
-        textAlign: TextAlign.center,
-        style: heading.copyWith(fontSize: 26),
-      ),
+      stackOf([
+        if (!compact) art('PlusCloud', height: 98),
+        Text(
+          'Your files, everywhere.',
+          textAlign: TextAlign.center,
+          style: heading.copyWith(fontSize: 26, fontWeight: FontWeight.w700),
+        ),
+        Text(
+          'Keep your videos and documents together.',
+          textAlign: TextAlign.center,
+          style: body.copyWith(color: muted, fontSize: 15),
+        ),
+      ], gap: 6),
       Container(
-        padding: const EdgeInsets.all(20),
-        decoration: surface(paper),
+        decoration: surface(paper).copyWith(border: Border.all(color: indicator)),
+        clipBehavior: Clip.antiAlias,
         child: stackOf([
-          Text('Stow Plus', style: heading.copyWith(color: accent)),
-          _benefits(includeSpace: true),
-        ], gap: 18),
+          ColoredBox(
+            color: selectionTint,
+            child: inset(
+              Text('Stow Plus', style: sectionTitle.copyWith(color: actionInk)),
+              18,
+              12,
+            ),
+          ),
+          inset(_benefits(guide: true), 16, 16),
+        ], gap: 0),
       ),
       Container(
         decoration: surface(well, 20),
@@ -270,23 +299,57 @@ class OfferPage extends StatelessWidget {
           ],
         ),
       ),
-    ], gap: 18);
+    ], gap: 16);
   }
 
   Widget reminder(bool compact) => stackOf([
-    _plusHero(compact: compact),
-    Text('Included with Plus', style: heading),
-    _benefits(full: true),
-  ], gap: 26);
+    LayoutBuilder(
+      builder: (c, bounds) {
+        final title = Text(
+          'More room for your files.',
+          style: heading.copyWith(
+            color: actionInk,
+            fontWeight: FontWeight.w700,
+            fontSize: bounds.maxWidth < 330 ? 21 : 24,
+          ),
+        );
+        return Container(
+          decoration: surface(selectionTint),
+          clipBehavior: Clip.antiAlias,
+          child: compact || bounds.maxWidth < 290
+              ? inset(title, 18, 16)
+              : Stack(
+                  alignment: AlignmentDirectional.centerStart,
+                  children: [
+                    Positioned.fill(child: art('PlusSky', fit: BoxFit.cover)),
+                    Container(
+                      width: bounds.maxWidth * .52,
+                      constraints: BoxConstraints(
+                        minHeight: bounds.maxWidth * 809 / 1944,
+                      ),
+                      alignment: AlignmentDirectional.centerStart,
+                      padding: const EdgeInsetsDirectional.fromSTEB(18, 18, 4, 18),
+                      child: title,
+                    ),
+                  ],
+                ),
+        );
+      },
+    ),
+    stackOf([
+      Text('Included with Plus', style: sectionTitle),
+      _benefits(guide: true, separate: true),
+    ], gap: 12),
+  ], gap: 24);
 
   @override
   Widget build(BuildContext c) {
     final d = watch(c), welcome = guide == Guide.welcome;
-    if (d.member == true) {
+    if (d.member != false || d.profile['launchAdShown'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (c.mounted &&
             ModalRoute.isCurrentOf(c) == true &&
-            d.member == true) {
+            (d.member != false || d.profile['launchAdShown'] == true)) {
           Navigator.pop(c);
         }
       });
@@ -296,17 +359,33 @@ class OfferPage extends StatelessWidget {
         builder: (context, constraints) {
           final compact = constraints.maxHeight < 410 || large(context);
           return ListView(
-            padding: const EdgeInsets.fromLTRB(22, 6, 22, 24),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
             children: [
               Band(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: link(
-                    welcome ? 'Skip' : 'Later',
-                    () => Navigator.pop(c, false),
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        welcome ? 'Stow' : 'Stow Plus',
+                        style: sectionTitle.copyWith(
+                          color: actionInk,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: link(
+                          welcome ? 'Skip' : 'Later',
+                          () => Navigator.pop(c, false),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(height: 10),
               if (welcome) introduction(d, compact) else reminder(compact),
             ],
           );
@@ -324,7 +403,12 @@ class OfferPage extends StatelessWidget {
             welcome ? 'Continue free' : 'Maybe later',
             () => Navigator.pop(c, false),
           ),
-        ], gap: 6),
+          Text(
+            'Review prices before subscribing.',
+            style: small,
+            textAlign: TextAlign.center,
+          ),
+        ], gap: 2),
         10,
       ),
     );

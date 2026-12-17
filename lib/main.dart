@@ -91,7 +91,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed ||
         d == null ||
         !d.online ||
-        d.opening)
+        !d.readyForGuide)
       return;
     d.run(() async {
       await d.account('state');
@@ -429,50 +429,55 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  bool canPrompt(Desk d) {
+    final nav = navigation.currentState;
+    return d.active &&
+        d.readyForGuide &&
+        d.tab == 0 &&
+        d.guide != null &&
+        pending == null &&
+        prompting != d &&
+        deleting != d &&
+        !d.picking &&
+        d.profile['plusBusy'] != true &&
+        d.profile['adBusy'] != true &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        nav != null &&
+        !nav.canPop();
+  }
+
   Future<void> prompt() async {
     final d = desk;
     final nav = navigation.currentState;
-    if (d == null ||
-        nav == null ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-        d.opening ||
-        d.launching ||
-        !d.workspaceReady ||
-        d.member != false ||
-        !d.online ||
-        nav.canPop() ||
-        prompting == d ||
-        d.profile['plusBusy'] == true ||
-        d.profile['adBusy'] == true ||
-        pending != null)
-      return;
+    if (d == null || nav == null || !canPrompt(d)) return;
+    final guide = d.guide!;
+    final day = text(d.profile['today'])!;
     prompting = d;
     bool canContinue() =>
         d.active && pending == null && !nav.canPop() && d.member == false;
     try {
-      final guide = d.guide;
-      if (d.tab == 0 && guide != null) {
-        final page = route<bool>(OfferPage(guide), 'offer', full: true);
-        final answer = nav.push<bool>(page);
+      final page = route<bool>(OfferPage(guide), 'offer', full: true);
+      final answer = nav.push<bool>(page);
+      await WidgetsBinding.instance.endOfFrame;
+      if (d.active && page.isCurrent && pending == null) {
+        d.guideShownOn = day;
         if (guide == Guide.reminder) {
-          await WidgetsBinding.instance.endOfFrame;
-          if (d.active && page.isCurrent) {
-            await d.run(() => d.patch({'remindDay': d.profile['today']}));
-          }
+          await d.run(() => d.patch({'remindDay': day}));
         }
-        final plus = await answer;
-        if (!d.active || plus == null || pending != null) return;
-        if (guide == Guide.welcome) {
-          await d.patch({'welcome': true, 'remindDay': d.profile['today']});
-        }
-        if (plus && canContinue()) {
-          await nav.push(route(const PlusPage(), 'plus'));
-        }
+      }
+      final plus = await answer;
+      if (!d.active || plus == null || pending != null) return;
+      if (guide == Guide.welcome) {
+        await d.run(() => d.patch({'welcome': true, 'remindDay': day}));
+      }
+      if (plus && canContinue()) {
+        await nav.push(route(const PlusPage(), 'plus'));
       }
     } catch (e) {
       d.report(e);
     } finally {
       if (prompting == d) prompting = null;
+      d.changed();
     }
   }
 

@@ -375,6 +375,12 @@ class Library extends StatelessWidget {
       );
     }
     if (d.launching) return const Opening();
+    // Keep the launch surface visible until the full-screen guide takes over.
+    final owner = app(c);
+    if (owner.canPrompt(d)) {
+      owner.schedulePrompt();
+      return const Opening();
+    }
     return Screen(
       IndexedStack(
         index: d.tab,

@@ -265,6 +265,24 @@ void main() {
     expect(desk.guide, isNull);
   });
 
+  test('Only a skipped app open can lead to a guide on the same day', () {
+    desk.profile.addAll({
+      'today': 'day-a',
+      'member': false,
+      'newUser': false,
+      'launchPending': true,
+    });
+    expect(desk.guide, isNull);
+    desk.profile.addAll({'launchPending': false, 'launchAdShown': true});
+    expect(desk.guide, isNull);
+    desk.profile['launchAdShown'] = false;
+    expect(desk.guide, Guide.reminder);
+    desk.guideShownOn = 'day-a';
+    expect(desk.guide, isNull);
+    desk.profile['today'] = 'day-b';
+    expect(desk.guide, Guide.reminder);
+  });
+
   test('Row-level cover hints never grant access to a nested drive file', () {
     final item = Entry.read({
       'externalLinks': 'hint',

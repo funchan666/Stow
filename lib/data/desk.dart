@@ -62,12 +62,18 @@ class Desk extends ChangeNotifier {
   Storage storage = Storage({}, null);
   bool get online => profile['online'] == true;
   bool get launching => profile['launchPending'] == true;
+  bool _consentDone = false;
+  bool get readyForGuide => workspaceReady && (_consentDone || !opening);
+  String? guideShownOn;
   bool? get member => profile['member'] as bool?;
   Guide? get guide {
     final day = text(profile['today']);
     if (!online ||
+        launching ||
+        profile['launchAdShown'] == true ||
         member != false ||
         day == null ||
+        guideShownOn == day ||
         record['remindDay'] == day) {
       return null;
     }
@@ -121,6 +127,7 @@ class Desk extends ChangeNotifier {
 
   Future<void> start({required VoidCallback onWorkspace}) async {
     opening = true;
+    _consentDone = false;
     try {
       final data = mapOf(await api.call('workspace'));
       record = mapOf(data['record']);
@@ -154,7 +161,15 @@ class Desk extends ChangeNotifier {
 
   Future<void> _startOnline() async {
     await account('start');
-    await Future.wait([_refreshDrive(), account('consent')]);
+    await Future.wait([_refreshDrive(), _prepareAds()]);
+  }
+
+  Future<void> _prepareAds() async {
+    await account('consent');
+    if (!active) return;
+    // A skipped launch ad need not wait for the drive or its cover images.
+    _consentDone = true;
+    if (guide != null) onGuideReady?.call();
   }
 
   void update(Json value) {
