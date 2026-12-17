@@ -60,6 +60,46 @@ struct ShareLaunch {
     }
 }
 
+struct GoogleAuthorization {
+    let token: String
+    let subjectHash: String
+
+    init?(token: String?, subject: String?) {
+        guard let token = str(token), let subject = str(subject) else { return nil }
+        self.token = token
+        subjectHash = digest(subject)
+    }
+
+    // Retry only SDK lookups. The Stow login request stays outside this loop.
+    @MainActor static func restore(matching expected: String?, retryDelay: Duration = .milliseconds(750),
+                                   lookup: () async throws -> GoogleAuthorization?) async throws -> GoogleAuthorization {
+        let reauthorize = Issue("Sign in again with Google.",denied:true)
+        for pass in 0...1 {
+            if pass == 1 { try await Task.sleep(for:retryDelay) }
+            do {
+                guard let authorization = try await lookup() else { continue }
+                guard expected == nil || expected == authorization.subjectHash else { throw reauthorize }
+                return authorization
+            } catch let error as GIDSignInError {
+                switch error.code {
+                case .hasNoAuthInKeychain:
+                    if pass == 1 { throw reauthorize }
+                case .keychain:
+                    if pass == 1 { throw error }
+                case .refreshTokenExpired, .mismatchWithCurrentUser:
+                    throw reauthorize
+                default:
+                    throw error
+                }
+            } catch let error as NSError where error.domain == "org.openid.appauth.oauth_token" && error.code == -10 {
+                // AppAuth's invalid_grant means that Google rejected the refresh credential.
+                throw reauthorize
+            }
+        }
+        throw Issue("Couldn’t verify your Google account. Try again.")
+    }
+}
+
 @MainActor final class SignIn {
     var desk: Session?
     var busy = false
@@ -134,39 +174,67 @@ struct ShareLaunch {
         notice = "Session expired. Reconnect to continue."
         onChange()
     }
+    private func waitForForeground(_ key: UUID) async throws {
+        // Flutter can request restoration before the first scene is active.
+        if UIApplication.shared.applicationState != .active {
+            for await _ in NotificationCenter.default.notifications(named:UIApplication.didBecomeActiveNotification) {
+                if UIApplication.shared.applicationState == .active { break }
+            }
+        }
+        try Task.checkCancellation()
+        guard key == attempt else { throw CancellationError() }
+    }
     private func verifyApple(_ id: String) async throws {
         let key = attempt
         try await AppleAuthorization.verify {
-            // Flutter can request restoration before the first scene is active.
-            if UIApplication.shared.applicationState != .active {
-                for await _ in NotificationCenter.default.notifications(named:UIApplication.didBecomeActiveNotification) {
-                    if UIApplication.shared.applicationState == .active { break }
-                }
-            }
-            try Task.checkCancellation()
-            guard key == attempt else { throw CancellationError() }
+            try await waitForForeground(key)
             return try await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
         }
         guard key == attempt else { throw CancellationError() }
     }
+    private func verifyGoogle(_ saved: Credential) async throws -> GoogleAuthorization {
+        let key = attempt
+        let authorization = try await GoogleAuthorization.restore(matching:saved.googleSubjectHash) {
+            try await waitForForeground(key)
+            guard UIApplication.shared.isProtectedDataAvailable else {
+                throw Issue("Unlock your device and try again.")
+            }
+            let sdk = GIDSignIn.sharedInstance
+            let previous: GIDGoogleUser
+            if let user = sdk.currentUser {
+                previous = user
+            } else {
+                previous = try await sdk.restorePreviousSignIn()
+            }
+            guard key == attempt else { throw CancellationError() }
+            let user = try await previous.refreshTokensIfNeeded()
+            return GoogleAuthorization(token:user.idToken?.tokenString,subject:user.userID)
+        }
+        guard key == attempt else { throw CancellationError() }
+        return authorization
+    }
     func revokeIfNeeded() async {
         guard let current = desk, checkingSession !== current,
-              let id = current.api.identity?.apple else { return }
+              let saved = current.api.identity else { return }
         checkingSession = current
         defer { if checkingSession === current { checkingSession = nil } }
         do {
-            try await verifyApple(id)
+            if saved.provider == "google" {
+                _ = try await verifyGoogle(saved)
+            } else if let id = saved.apple {
+                try await verifyApple(id)
+            }
         } catch let issue as Issue where issue.denied {
             guard desk === current, !deletingAccount else { return }
             signOut(reconnecting:true)
             notice = issue.description
             onChange()
         } catch {
-            // A failed lookup is not proof that the user disconnected Apple.
+            // Transient lookup failures do not invalidate an active session.
             return
         }
     }
-    private func run(_ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
+    private func run(restoring: Bool = false, _ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
         guard !busy else { return }
         busy = true
         notice = nil
@@ -188,11 +256,11 @@ struct ShareLaunch {
             launch.signedIn(response)
         } catch {
             guard key == attempt else { return }
-            if (error as? Issue)?.denied == true && canRestore {
+            if restoring && (error as? Issue)?.denied == true && canRestore {
                 clearCredential()
                 canRestore = false
             }
-            if (error as NSError).code != ASAuthorizationError.canceled.rawValue && (error as NSError).code != -5 {
+            if (error as? ASAuthorizationError)?.code != .canceled && (error as? GIDSignInError)?.code != .canceled {
                 notice = (error as? Issue)?.description ?? "Sign-in could not finish. Try again."
             }
         }
@@ -236,9 +304,15 @@ struct ShareLaunch {
         await run { [self] in
             guard let presenter else { throw Issue("Open Stow again.") }
             let result = try await GIDSignIn.sharedInstance.signIn(withPresenting:presenter)
-            guard let token = result.user.idToken?.tokenString else { throw Issue.invalid }
-            return try await exchange("google",fields:["idToken":token])
+            guard let authorization = GoogleAuthorization(token:result.user.idToken?.tokenString,subject:result.user.userID)
+            else { throw Issue.invalid }
+            return try await exchangeGoogle(authorization)
         }
+    }
+    private func exchangeGoogle(_ authorization: GoogleAuthorization, expected: String? = nil) async throws -> (Credential,Map) {
+        var (credential, response) = try await exchange("google",fields:["idToken":authorization.token],expected:expected)
+        credential.googleSubjectHash = authorization.subjectHash
+        return (credential,response)
     }
     func restore() async {
         guard desk == nil, !busy else { return }
@@ -250,12 +324,10 @@ struct ShareLaunch {
         guard let old: Credential = Vault.get("session") else { boot = false; return }
         boot = true
         canRestore = true
-        await run { [self] in
+        await run(restoring:true) { [self] in
             if old.provider == "google" {
-                let previous = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-                let user = try await previous.refreshTokensIfNeeded()
-                guard let token = user.idToken?.tokenString else { throw Issue.invalid }
-                return try await exchange("google",fields:["idToken":token],expected:old.user)
+                let authorization = try await verifyGoogle(old)
+                return try await exchangeGoogle(authorization,expected:old.user)
             }
             guard old.provider == "apple", let apple = old.apple, !apple.isEmpty, let refresh = old.refresh, !refresh.isEmpty
             else { throw Issue("Sign in again.",denied:true) }
