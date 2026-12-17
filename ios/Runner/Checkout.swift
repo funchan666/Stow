@@ -201,7 +201,6 @@ private struct OrderLedger {
             $0.uuid == token || $0.knows(String(tx.id)) || $0.original == original || $0.switchFrom == original
         }
     }
-
 }
 
 @MainActor private final class PaymentProduct: NSObject, SKProductsRequestDelegate {
@@ -656,7 +655,10 @@ private struct OrderLedger {
     }
 
     private func handleExisting(_ product: String) async -> Bool {
-        let matching = queue.transactions.filter { $0.payment.productIdentifier == product }
+        func relevant(_ tx: SKPaymentTransaction) -> Bool {
+            tx.payment.productIdentifier == product && tx.transactionState != .restored && tx.transactionState != .failed
+        }
+        let matching = queue.transactions.filter(relevant)
         guard !matching.isEmpty else { return false }
         var recovered = false
         await enqueue {
@@ -667,7 +669,9 @@ private struct OrderLedger {
         if recovered { return true }
         let until = ContinuousClock.now.advanced(by: .seconds(10))
         while observing, desk?.online == true, !Task.isCancelled {
-            let remaining = queue.transactions.filter { $0.payment.productIdentifier == product }
+            let remaining = queue.transactions.filter {
+                relevant($0) && ($0.transactionState != .purchased || !matching.contains($0) || finishing.contains($0))
+            }
             if remaining.isEmpty { return false }
             if remaining.allSatisfy({ finishing.contains($0) }), ContinuousClock.now < until {
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return true }
@@ -730,8 +734,7 @@ private struct OrderLedger {
             var signed: Transaction?
             if paid, link == nil, let identifier {
                 signed = try await signedTransaction(identifier, product: product)
-                if let signed {
-                    if let reference, let signedToken = signed.appAccountToken, reference != signedToken { throw Issue(unlinked) }
+                if let signed, reference == nil || signed.appAccountToken == nil || reference == signed.appAccountToken {
                     link = try ledger.match(product: product, token: reference ?? signed.appAccountToken,
                                             transaction: identifier, original: String(signed.originalID),
                                             signedDate: signed.purchaseDate)
@@ -747,7 +750,17 @@ private struct OrderLedger {
                     finish(tx)
                     return false
                 }
-                throw Issue(unlinked)
+                unmatched.insert(tx)
+                retryUnmatched()
+                if restoring {
+                    restoreIssue = unlinked
+                    status = unlinked
+                } else if foreground {
+                    awaitingConfirmation = pending?.uuid
+                    endPayment()
+                    status = "Your purchase is awaiting verification. Restore purchases to check again."
+                }
+                return false
             }
             foreground = foreground || pending?.uuid == order.uuid
             if !paid {
