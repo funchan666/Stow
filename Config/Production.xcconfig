@@ -1,4 +1,3 @@
-// Production services. Signing and StoreKit still use the existing test identity.
 API_HOST = b1wyazh.stow.lol
 UPLOAD_HOST = up.stow.lol
 API_PREFIX = /app-api/stow
@@ -16,13 +15,11 @@ SKU_SECOND = conis_4.99
 ORDER_FIRST = 999
 ORDER_SECOND = 9999
 
-// Avoid a literal double slash, which starts an xcconfig comment.
 URL_SLASH = /
 SITE_URL = https:$(URL_SLASH)$(URL_SLASH)www.stow.lol
 TERMS_URL = $(SITE_URL)/terms-of-service/index.html
 PRIVACY_URL = $(SITE_URL)/privacy-policy/index.html
 
-// Free-plan defaults when quotaConfig omits a limit.
 UPLOAD_BYTES_PER_SECOND = 37500
 UPLOAD_MAX_BYTES = 100000000
 ACTIVE_LINKS = 3

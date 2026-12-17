@@ -1,12 +1,12 @@
 # Stow · Flutter
 
-[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [生产配置](Config/Production.xcconfig) · [雾蓝配色与插画](Design/Woodcut/Sky/Art.md) · 旧版紫色静态稿 [24 屏](Design/Overview/Product/Stow-Product-HD.png) / [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg)
+[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [生产配置](Config/Production.xcconfig) · [应用插画](assets/prints)
 
-Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，当前 Runner 目标为 iOS 17 及以上的 iPhone，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。自动签名团队为 `JPTS6M4T5B`。
+Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，当前 Runner 目标为 iOS 17 及以上的 iPhone，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。首次使用或清理缓存后，先在项目根目录用 Flutter 解析依赖并生成本机 iOS 配置和 Swift 包，再从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。
 
-[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
+[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。
 
-**Debug、Profile 和 Release 都连接生产服务，Apple 购买与恢复仍限沙盒。** 业务 `packageName` 为 `io.velmori.stow`，发行配置 `name` 保持 `Stow`。打包 Bundle ID 暂留 `im.seex.lobo`，安装可能覆盖同标识的测试应用。正式分发前须核对签名、Apple 登录与 Google iOS 客户端绑定，以及正式商品和支付环境。
+**Debug、Profile 和 Release 都连接生产服务，Apple 购买与恢复仍限沙盒。** 业务 `packageName` 为 `io.velmori.stow`，发行配置 `name` 保持 `Stow`。打包 Bundle ID 见[生产配置](Config/Production.xcconfig)的 `PRODUCT_BUNDLE_IDENTIFIER`，安装可能覆盖同标识的测试应用。正式分发前须核对签名、Apple 登录与 Google iOS 客户端绑定，以及正式商品和支付环境。
 
 业务主机为 `https://b1wyazh.stow.lol`，上传主机为 `https://up.stow.lol`。两者的网盘前缀均为 `/app-api/stow`。令牌刷新沿用 `/app-api/member/`，下单和验单沿用 `/app-api/flow/`，均走业务主机。凭证和账户目录按业务主机、包名和发行名隔离，原测试环境的登录态和本机记录不会自动带入。可在不提交的 `Config/Production.local.xcconfig` 中覆盖配置。
 
@@ -42,7 +42,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 - **广告位来源** 三种构建均使用正式 AdMob App ID `ca-app-pub-4423220037289714~1780059799`。开屏、插页和激励只采用 `getV2.data.adList` 中与当前 App ID 和发布商匹配的 Google 广告位，缺失时跳过该类型，不回退到测试单元。
 - **启动与开屏广告** 系统启动图静态显示休息的狐狸，Flutter 接续狐狸轻动和蓝色加载条。开启减少动态效果时显示静态提示。无会话时直接进入登录页，登录或恢复会话后只在启动页尝试一次开屏。免费账户须满足 UMP、SDK、开屏广告位及其独立展示间隔（`adType=1`）。工作区就绪后，准备阶段最多等待 4 秒，通过后广告加载另限 4 秒。超时、未填充、收到分享或退到后台时放弃尚未展示的开屏。已展示时等广告关闭再承接分享。回到前台或进入首页后不补弹。设备日志分类 `AppOpen` 记录展示或跳过原因。
 - **插页广告** 免费账户转存到 My drive 成功、主动点开视频、视频实际播放后返回文件夹时，共用同一条展示间隔。Stow 读取 `getV2.data.adList` 里 `adType=3` 的 `displayInterval`，单位为分钟。正整数按后台值执行，未下发、无效或为零时默认 0 分钟。按当前环境和账户记录 SDK 实际曝光时间，曝光后预加载一条备用插页。未到间隔、广告未就绪或当前页面不适合展示时直接继续操作，不排队补弹。转存后自动开播不重复判断，暂停恢复和循环不触发。设备日志筛选 `Interstitial` 可核对广告位来源、间隔、预加载、触发和曝光。
-- **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。静态稿展示查价中的状态。
+- **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。
 - **恢复购买** 用户主动恢复时请求一次 App Store 同步。按交易 ID 去重检查未完成交易与当前权益，并单独拉取 Stow 账号有效期。订单延迟同步时最多追加三轮检查，切换会话后取消。不凭 Apple 账号直接认领交易。无原订单绑定且后端尚未记账的换机恢复仍需服务端支持。
 - **开屏跳过后的全屏引导** 开屏超时、未填充、未到展示间隔或展示失败时，已确认的免费账户可在启动页后直接进入引导，无需等云盘列表刷新。新用户首次展示免费容量与 Plus 权益对比，老用户每天首次符合条件时展示 Plus 提醒。两页均可免费跳过，同一账户同一天最多显示一张。已展示开屏的本次会话当天不再叠加引导。会员、权益未确认时不展示，分享链接优先。查看套餐只打开价格页。
 - **新用户判断** 优先读取登录响应或用户资料中的 `isNewUser`、`newUser`、`isNew`。缺少标记时，注册时间与本机首次登录时间相差不足 60 秒视为新用户。两种依据都缺失时，仅对本机没有引导记录的账户显示一次欢迎页。引导记录按账户保存在本机。
@@ -78,14 +78,14 @@ Transfers 为前台串行队列。中断任务等待手动重试，分片中断�
 
 ## 代码和原生能力
 
-- [工作区](lib/data/desk.dart)、[文件与容量](lib/data/models.dart)、[传输](lib/data/transfers.dart)、[分片上传](lib/data/multipart.dart)、[转存与分享](lib/data/publishing.dart) 管理业务状态。iOS 使用[蓝色睡狐图标](ios/Runner/Assets.xcassets/AppIcon.appiconset/Stow.png)，[原稿与提示词](Design/Woodcut/Sky/Art.md)保存在设计目录。[页面](lib/ui) 使用[雾蓝原创素材](assets/prints)。空态、请求失败、载入中和筛选无匹配分别展示。没有预置文件、收藏、审阅和用量。
+- [工作区](lib/data/desk.dart)、[文件与容量](lib/data/models.dart)、[传输](lib/data/transfers.dart)、[分片上传](lib/data/multipart.dart)、[转存与分享](lib/data/publishing.dart) 管理业务状态。iOS 使用[蓝色睡狐图标](ios/Runner/Assets.xcassets/AppIcon.appiconset/Stow.png)。[页面](lib/ui) 使用[雾蓝原创素材](assets/prints)。空态、请求失败、载入中和筛选无匹配分别展示。没有预置文件、收藏、审阅和用量。
 - [原生请求层](ios/Runner/Gateway.swift) 省略查询参数和 JSON 各层对象的 `input` 字段。`release-package/getV2` 继续用系统首选语言作为 `lang`，缺失时回退到 `en`。预签名上传不改动签名地址或文件内容。
 - [外链入口](ios/Runner/SceneDelegate.swift) 支持 `stow://open?link=<短码>`，未配置 Universal Links。冷启动、热启动和前台再次唤起均优先打开本次 Scheme，已在同一分享页时原地刷新。需要登录时保留待打开的分享。仅在没有有效分享 Scheme 时使用本次登录返回的 `shortLink` 或 `shortlink`。普通回前台不重放已展示的链接。
 - [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
 - [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。
 - Account 提供[官网](https://www.stow.lol)、[隐私政策](https://www.stow.lol/privacy-policy/index.html)和[用户协议](https://www.stow.lol/terms-of-service/index.html)。登录页和订阅页共用同一组协议地址。
-- [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。针对本机 27.2 SDK 编写新区域读取逻辑，运行时从 iOS 27.1 开始使用，早期系统沿用普通安全区。
+- [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。iOS 27.1 起可读取新的容器区域，早期系统沿用普通安全区。
 
 ## 测试用例
 

@@ -1,8 +1,6 @@
 import Foundation
 import Network
 
-// AVPlayer resolves relative segment paths over HTTP. Only serve this playback's
-// own VOD manifest and numbered files, on loopback, with a fresh unguessable path.
 final class Loopback: @unchecked Sendable {
     private let key = UUID().uuidString
     private let directory: URL

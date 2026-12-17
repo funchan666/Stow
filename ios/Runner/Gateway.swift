@@ -128,7 +128,6 @@ struct Credential: Codable {
     var apple: String?
     var refresh: String?
     var expiry: Date?
-    // Older sessions have only the business user ID until their next successful restore.
     var googleSubjectHash: String?
 }
 
@@ -182,7 +181,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return req
     }
     func unpack(_ data: Data, _ response: URLResponse, route: String) throws -> Any {
-        // A successful log-off invalidates the credential used to send the request.
         guard active else { throw CancellationError() }
         if route != Self.logOffRoute { try check() }
         guard let http = response as? HTTPURLResponse else { throw Issue.invalid }
@@ -204,7 +202,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let apple = route == "auth/apple-login" || route == "/app-api/member/auth/refresh-token"
         guard (200...299).contains(http.statusCode), code == 0 || (apple && code == 200) else {
             if route == "auth/apple-login" || route == "auth/google-login" {
-                // Keep HTTP failures distinct from errors in a successful HTTP response.
                 let detail = code.map { ", code \($0)" } ?? ""
                 throw Issue("Sign-in failed (HTTP \(http.statusCode)\(detail)). Try again later.")
             }
@@ -213,7 +210,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         return env?["data"] ?? NSNull()
     }
-    // Batch requests can contain dictionaries inside lists. Keep field values intact.
     static func requestFields(_ value: Any) -> Any {
         if let fields = value as? Map {
             return fields.filter { $0.key != "input" }.mapValues(requestFields)

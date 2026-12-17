@@ -36,7 +36,6 @@ List<Json> encodeChanges(Iterable<ReviewChange> changes) => [
     },
 ];
 
-// Only explicitly written changes are part of a handoff. General notes stay in Reviews.
 class ChangeList {
   ChangeList(Json proofs, {Iterable<String>? ids}) {
     for (final id in (ids ?? proofs.keys).toSet()) {

@@ -109,7 +109,6 @@ class _WelcomeState extends State<Welcome> {
   final _status = GlobalKey();
 
   void _signIn(String provider) {
-    // Recheck consent here, including for a delayed platform-view callback.
     if (widget.busy) return;
     if (agree) {
       app(context).login(provider);
@@ -191,7 +190,6 @@ class _WelcomeState extends State<Welcome> {
             ),
           ),
         ),
-        // Keep the two links together if the sentence needs a second line.
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -224,7 +222,6 @@ class _WelcomeState extends State<Welcome> {
         _SignInButtons(onSelect: widget.busy ? null : _signIn),
         const SizedBox(height: 14),
         _agreement(),
-        // Reserve one line so the centered buttons stay put during sign-in.
         Semantics(
           key: _status,
           liveRegion: true,
@@ -282,8 +279,6 @@ class _WelcomeState extends State<Welcome> {
   );
 }
 
-// Each UIKit instance has its own channel. Resizing can replace the view
-// while Welcome continues to own the user's consent.
 class _SignInButtons extends StatefulWidget {
   const _SignInButtons({required this.onSelect});
 
@@ -342,11 +337,9 @@ class _SignInButtonsState extends State<_SignInButtons> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final buttons = SizedBox(
-        // Two full-width 52 pt controls separated by 12 pt.
         height: 116,
         child: UiKitView(viewType: viewType, onPlatformViewCreated: _created),
       );
-      // Leave room for Google's short title in very narrow windows.
       const minimumWidth = 164.0;
       if (box.maxWidth >= minimumWidth) return buttons;
       return SingleChildScrollView(
@@ -375,7 +368,6 @@ class Library extends StatelessWidget {
       );
     }
     if (d.launching) return const Opening();
-    // Keep the launch surface visible until the full-screen guide takes over.
     final owner = app(c);
     if (owner.canPrompt(d)) {
       owner.schedulePrompt();

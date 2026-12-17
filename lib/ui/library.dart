@@ -457,7 +457,6 @@ class FileList extends StatelessWidget {
             () => downloadFile(c, d, node),
           );
         } on Issue {
-          // A share must have an unlocked drive copy before downloading.
         }
       }
       if (grid && !large(context) && selectTiles && choose != null) {

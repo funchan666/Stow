@@ -1,7 +1,5 @@
 part of 'desk.dart';
 
-// A share can have a search code, a landing page and a separate save code.
-// These identities apply to incoming content only, never to a saved copy.
 class HiddenShare {
   HiddenShare(this.name, this.keys, this.date, this.reason);
 
@@ -61,7 +59,6 @@ class ShareSafety {
       _replace(data == null ? [] : rows(data).map(HiddenShare.read).toList());
       _unavailable = false;
     } on Issue {
-      // Keep owned files usable without exposing blocked shares or replacing the file.
       _unavailable = true;
     }
   }

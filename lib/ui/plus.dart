@@ -134,8 +134,6 @@ class _PlusEntry extends StatelessWidget {
             align: CrossAxisAlignment.start,
           );
 
-          // The left half of the landscape is clear for live, scalable text.
-          // At accessibility sizes give the text the full width instead.
           return Container(
             width: box.maxWidth,
             clipBehavior: Clip.antiAlias,
@@ -437,8 +435,6 @@ class PlusPage extends StatefulWidget {
   State<PlusPage> createState() => _PlusPageState();
 }
 
-// Record equality invalidates a selection if StoreKit refreshes the price,
-// period or ownership while this page is visible.
 typedef _Plan = ({
   String id,
   String name,

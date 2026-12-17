@@ -56,8 +56,6 @@ import UniformTypeIdentifiers
 }
 
 extension Session {
-    // Photos provides a temporary URL valid only during the provider callback.
-    // Copy one item at a time directly to the same local store used by Files.
     func importVideos(_ results: [PHPickerResult]) async throws -> [String] {
         let dest = root.appending(path:"Local",directoryHint:.isDirectory)
         var names: [String] = []

@@ -115,7 +115,6 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
             }
             NotificationCenter.default.addObserver(self,selector:#selector(ended),name:.AVPlayerItemDidPlayToEndTime,object:av.currentItem)
             NotificationCenter.default.addObserver(self,selector:#selector(playbackFailed),name:.AVPlayerItemFailedToPlayToEndTime,object:av.currentItem)
-            // Report real playback even when a short clip ends between timer ticks.
             playbackObservation = av.observe(\.timeControlStatus, options:[.new]) { [weak self] _, change in
                 let started = change.newValue == .playing
                 Task { @MainActor in
@@ -137,7 +136,6 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     }
     private func position(_ player: AVPlayer, at cue: Int64?, resume: Double?) {
         if let cue {
-            // An explicit review point takes precedence even at the start of a clip.
             player.seek(to:CMTime(seconds:Double(cue), preferredTimescale:600),
                         toleranceBefore:.zero, toleranceAfter:.zero)
         } else if let resume, resume > 1 {

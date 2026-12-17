@@ -2,7 +2,6 @@ import Flutter
 import UIKit
 import StoreKit
 
-// One rating history per installation, shared across accounts.
 struct RatingHistory {
     private let defaults: UserDefaults
     private let firstUse = "Stow.rating.firstUse"
@@ -25,7 +24,6 @@ struct RatingHistory {
         return now.timeIntervalSince(last) >= 180 * 86400
     }
 
-    // StoreKit never tells us whether the prompt appeared or a rating was submitted.
     func recordRequest(version: String, at date: Date = Date()) {
         defaults.set(version, forKey:lastVersion)
         defaults.set(date, forKey:lastRequest)
@@ -108,7 +106,6 @@ struct RatingHistory {
 
     private func accountState() -> Map {
         var data: Map = ["retry":account.canRestore,"version":Setup.version,"layout":geometry]
-        // The initial URL can predate the Flutter channel or the authenticated workspace.
         data["link"] = pendingLink
         data["notice"] = account.notice
         for key in Setup.policyKeys {
@@ -179,7 +176,6 @@ struct RatingHistory {
         case "workspace":
             let workspace = try desk.readWorkspace()
             desk.ads.beginLaunch()
-            // An open can arrive between the login reply and Dart adopting its session.
             deliverLink()
             ratings.openedWorkspace()
             return workspace
@@ -193,7 +189,6 @@ struct RatingHistory {
             return nil
         case "save": try desk.save(args); return nil
         case "state":
-            // The foreground refresh and periodic account tick also renew stale ads.
             desk.ads.preloadInterstitial()
             return desk.snapshot()
         case "visibility":
@@ -244,7 +239,6 @@ struct RatingHistory {
             else { throw Issue.invalid }
             let query = args["query"] as? [String:String] ?? [:]
             if route.hasPrefix("s3/multipart/") {
-                // Presigning is public. The actual signed S3 URL is used by Dart, never by Gateway.
                 let service = Gateway()
                 defer { service.close() }
                 let data = try await service.call(route,"GET",query)

@@ -20,7 +20,6 @@ class _TransfersState extends State<Transfers> {
     _observed = offline || ModalRoute.isCurrentOf(context) != true
         ? null
         : queue.current;
-    // Restored history and opening an already finished queue aren't completions.
     if (!offline &&
         queue.current == null &&
         last != null &&

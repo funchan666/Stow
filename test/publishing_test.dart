@@ -94,7 +94,6 @@ class UploadApi extends Gateway {
   }
 }
 
-// Exercise the actual signed-request code without contacting an S3 bucket.
 class _Storage extends Fake implements HttpClient {
   _Storage(this.api);
   final UploadApi api;
@@ -213,7 +212,7 @@ void main() {
     );
 
     test(
-      'InstantUpload goes directly to createFile and uses the full Ecloud ID',
+      'InstantUpload goes directly to createFile and keeps the full file ID',
       () async {
         final checkpoint = <String, dynamic>{};
         expect(await upload(checkpoint), largeId);
@@ -480,7 +479,6 @@ void main() {
   );
 }
 
-// The fixture terminates at Flutter's channel boundary and never contacts Ecloud.
 void shareContract() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1194,7 +1192,6 @@ void driveContract() {
       expect(saved, ['b']);
       expect(desk.granted(b).node, 2);
       expect(desk.storage.available, 0);
-      // A repeated, already-reconciled selection is not another ad trigger.
       expect(
         await desk.commit(quote, saved.add, onConfirmed: onConfirmed),
         isFalse,

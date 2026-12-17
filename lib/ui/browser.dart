@@ -299,7 +299,6 @@ Future<void> downloadFile(BuildContext c, Desk d, Entry file) =>
       bool current() =>
           c.mounted && d.active && ModalRoute.isCurrentOf(c) == true;
       if (!current()) return;
-      // The queue verifies the node again before fetching any bytes.
       if (!d.verified || d.storage.available == null) await d.reload();
       if (!current()) return;
       if (d.storage.available != null && d.isLocked(file)) {
@@ -477,8 +476,6 @@ class _BrowserState extends State<Browser> {
         keyword: query.isEmpty ? null : query,
       );
       if (!mounted || id != request) return;
-      // The first page can lag behind the confirmed create response. A
-      // subsequent manual refresh uses the server list without this hint.
       entries = showFirst != null && query.isEmpty
           ? _withFolderFirst(items, showFirst)
           : items;

@@ -131,8 +131,6 @@ extension IncomingFiles on Desk {
       }
       invalidate();
     }
-    // Notify once after the entire selection is confirmed, before the final
-    // tree/cover refresh. An already-present selection has no new binding.
     await Future.wait<void>([
       if (submitted && onConfirmed != null) onConfirmed(),
       reload(),
@@ -191,8 +189,6 @@ class LinkShelf {
     }
   }
 
-  // Section 5.1 returns an ad ID for revocation and a short code for viewing.
-  // Never infer a public host from API_HOST or silently insert a slash.
   Future<void> _fetch() async {
     final records = <String, SharedLink>{};
     final seen = <String>{};

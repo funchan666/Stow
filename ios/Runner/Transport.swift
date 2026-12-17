@@ -1,8 +1,6 @@
 import Foundation
 import AVFoundation
 
-// Cloud names can be edited independently of the bytes in the download.
-// Use the same format check for new downloads and existing offline copies.
 enum OfflineVideo {
     enum Format { case playlist, mp4, quickTime, other }
 
@@ -148,8 +146,6 @@ actor StreamReader {
             let file = "seg\(index).ts"
             let segment = dir.appending(path:file)
             try await fetch(resolve(line),to:segment,part:true)
-            // A CDN can return a successful HTTP response containing an error
-            // document instead of the transport stream the player expects.
             let header = try FileHandle(forReadingFrom:segment)
             defer { try? header.close() }
             let prefix = try header.read(upToCount:64) ?? Data()
@@ -166,7 +162,6 @@ actor StreamReader {
 }
 
 extension Session {
-    // Dart schedules a single active job. URLSession streams to disk and never receives the API token.
     func fetchOffline(_ args: Map) async throws -> Map {
         guard download == nil, let id = UUID(uuidString:args["job"] as? String ?? ""),
               let address = secure(args["file"]) ?? secure(args["stream"]) else { throw Issue.invalid }
@@ -188,8 +183,6 @@ extension Session {
             } catch {
                 try api.check()
                 guard let stream, stream != address else { throw error }
-                // A 200 response can still be an error page or an unplayable original.
-                // Restart only this job's staging directory and byte count.
                 try fm.removeItem(at:dir)
                 try fm.createDirectory(at:dir,withIntermediateDirectories:true)
                 reader = StreamReader(desk:self,job:id)

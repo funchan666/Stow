@@ -17,7 +17,6 @@ Widget changesLine(BuildContext c, ChangeList changes, {List<String>? ids}) =>
 
 class ChangesPage extends StatefulWidget {
   const ChangesPage({this.ids, super.key});
-  // A fixed selection can be shared together. The account-wide view shares one file at a time.
   final List<String>? ids;
 
   @override

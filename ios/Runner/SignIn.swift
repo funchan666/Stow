@@ -2,7 +2,6 @@ import UIKit
 import AuthenticationServices
 import GoogleSignIn
 
-// One delivery per open, even if the same share is opened twice.
 struct ShareLaunch {
     private(set) var id = 0
     private(set) var code: String?
@@ -31,7 +30,6 @@ struct ShareLaunch {
     }
 
     mutating func endSession(reconnecting: Bool = false) {
-        // Only an unshown external URL may continue through a forced sign-in.
         if reconnecting && receivedScheme && code != nil { return }
         code = nil
         receivedScheme = false
@@ -39,7 +37,6 @@ struct ShareLaunch {
 }
 
 @MainActor enum AppleAuthorization {
-    // Only a missing relationship gets a second lookup. Never retry a revocation.
     static func verify(retryDelay: Duration = .milliseconds(750),
                        lookup: () async throws -> ASAuthorizationAppleIDProvider.CredentialState) async throws {
         var state = try await lookup()
@@ -70,7 +67,6 @@ struct GoogleAuthorization {
         subjectHash = digest(subject)
     }
 
-    // Retry only SDK lookups. The Stow login request stays outside this loop.
     @MainActor static func restore(matching expected: String?, retryDelay: Duration = .milliseconds(750),
                                    lookup: () async throws -> GoogleAuthorization?) async throws -> GoogleAuthorization {
         let reauthorize = Issue("Sign in again with Google.",denied:true)
@@ -94,7 +90,6 @@ struct GoogleAuthorization {
                     throw error
                 }
             } catch let error as NSError where error.domain == "org.openid.appauth.oauth_token" && error.code == -10 {
-                // AppAuth's invalid_grant means that Google rejected the refresh credential.
                 throw reauthorize
             }
         }
@@ -132,7 +127,6 @@ struct GoogleAuthorization {
         if launch.open(url) { onLink() }
     }
     private func clearCredential() {
-        // If Keychain is unavailable, never use the old token for silent login.
         let defaults = UserDefaults.standard
         defaults.set(true,forKey:pendingClearKey)
         if Vault.clear("session") { defaults.removeObject(forKey:pendingClearKey) }
@@ -168,7 +162,6 @@ struct GoogleAuthorization {
     }
     private func expire(_ current: Session) {
         guard desk === current else { return }
-        // Another in-flight request may get a 401 before the deletion response arrives.
         if deletingAccount { expiredDuringDeletion = true; return }
         current.stop()
         desk = nil
@@ -177,7 +170,6 @@ struct GoogleAuthorization {
         onChange()
     }
     private func waitForForeground(_ key: UUID) async throws {
-        // Flutter can request restoration before the first scene is active.
         if UIApplication.shared.applicationState != .active {
             for await _ in NotificationCenter.default.notifications(named:UIApplication.didBecomeActiveNotification) {
                 if UIApplication.shared.applicationState == .active { break }
@@ -232,7 +224,6 @@ struct GoogleAuthorization {
             notice = issue.description
             onChange()
         } catch {
-            // Transient lookup failures do not invalidate an active session.
             return
         }
     }
@@ -327,7 +318,6 @@ struct GoogleAuthorization {
         do {
             return try Vault.read("session")
         } catch is Issue {
-            // A locked Keychain is distinct from a missing entry or an unreadable record.
             try await Task.sleep(for:.milliseconds(750))
             try await waitForForeground(key)
             return try Vault.read("session")

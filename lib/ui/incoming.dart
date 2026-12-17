@@ -75,8 +75,6 @@ class _LookupState extends State<Lookup> {
         return;
       }
       if (page.items.isEmpty) return;
-      // The search service resolves a single share. Only its response can
-      // supply the code, never a substring of the user's input.
       final matches = desk.safety.visible(page.items);
       if (matches.isEmpty) {
         hidden = true;
@@ -233,8 +231,6 @@ class _IncomingState extends State<Incoming> {
     }
   }
 
-  // A scheme delivery must be acknowledged before a sheet covers the page.
-  // Both the link acknowledgement and the drive lookup can finish first.
   void offerSingleVideo() {
     if (!_offerSingleVideo ||
         !visible ||
@@ -330,8 +326,6 @@ class _IncomingState extends State<Incoming> {
   }
 
   Future<Object?> saveOptions(List<Entry> choices, Quote? checked) {
-    // Start once per user decision. Rebuilding the sheet while checking a
-    // profile or resizing the window must not restart the preflight.
     late final check = checked == null
         ? d.plan(choices, target)
         : Future<Quote>.value(checked);
@@ -382,8 +376,6 @@ class _IncomingState extends State<Incoming> {
           if (!visible) return;
         }
         if (offer == null || d.member != true || !offer.fits) {
-          // Even if Plus becomes active, returning from plans does not submit
-          // a pending save without confirming the refreshed quote.
           confirmSave = true;
           final choice = await saveOptions(choices, offer);
           if (!visible || choice == null || app(context).pending != null)
@@ -423,8 +415,6 @@ class _IncomingState extends State<Incoming> {
           );
         } on Issue catch (error) {
           if (error != Issue.space) rethrow;
-          // Capacity can change between confirmation and the final write.
-          // The next quote excludes any items already saved by an earlier batch.
           if (!visible || app(context).pending != null) return;
           confirmSave = true;
           continue;

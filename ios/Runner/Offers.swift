@@ -8,8 +8,6 @@ enum InterstitialTrigger: String {
 }
 
 struct GooglePlacements {
-    // https://developers.google.com/admob/ios/test-ads
-    // Select by the build's AdMob app ID, never by a remote flag or build mode.
     static let sampleAppID = "ca-app-pub-3940256099942544~1458002511"
     private static let sampleUnits = [
         1: "ca-app-pub-3940256099942544/5575463023",
@@ -30,8 +28,6 @@ struct GooglePlacements {
         usesSampleUnits = appID == Self.sampleAppID
         let rows = (list as? [Any])?.compactMap { $0 as? Map } ?? []
         if usesSampleUnits {
-            // The sandbox needs no remote IDs. Keep per-format timing even
-            // when the server supplies only adType and displayInterval.
             for (type, id) in Self.sampleUnits {
                 let row = rows.first { number($0["adType"]) == Int64(type) }
                 units[type] = Unit(id:id, minutes:number(row?["displayInterval"]) ?? 0)
@@ -47,7 +43,6 @@ struct GooglePlacements {
             interstitialIssue = "invalid GADApplicationIdentifier"
             return
         }
-        // Parse rows independently. A malformed slot must not disable the other formats.
         for row in rows {
             guard let rawType = number(row["adType"]), let type = Int(exactly:rawType),
                   [1, 3, 5].contains(type), units[type] == nil else { continue }
@@ -80,7 +75,6 @@ struct GooglePlacements {
     }
 }
 
-// A single last impression per account and format, independent of the trigger.
 struct AdFrequency {
     let accountKey: String
     var defaults: UserDefaults = .standard
@@ -88,7 +82,6 @@ struct AdFrequency {
     private func key(_ type: Int) -> String { accountKey + ".lastAd.\(type)" }
 
     func allows(_ type: Int, minutes: Int64?, now: Date = Date()) -> Bool {
-        // Only a positive interval from getV2 enables a cooldown.
         guard type != 5, let minutes, minutes > 0,
               let last = defaults.object(forKey:key(type)) as? Double else { return true }
         return now.timeIntervalSince1970 - last >= Double(minutes) * 60
@@ -117,7 +110,6 @@ struct AdFrequency {
     private let launchLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "AppOpen")
     private let interstitialLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Interstitial")
     private(set) var launchPending = true
-    // A failed load or presentation can yield to the guide. Closing a real ad cannot.
     private var launchShownAt: Date?
     var launchAdShownToday: Bool {
         guard let launchShownAt else { return false }
@@ -126,7 +118,6 @@ struct AdFrequency {
     private var launchTimer: Task<Void,Never>?
     private var launchRequest: Task<Void,Never>?
     private var consentUpdate: Task<Void,Error>?
-    // Warming the cache must never mark the UI busy or queue a presentation.
     private var interstitialUnit: String?
     private var cached: (ad: InterstitialAd, expires: Date)?
     private var preload: Task<Void,Never>?
@@ -180,8 +171,6 @@ struct AdFrequency {
             guard desk.online, !Task.isCancelled else { return }
             interstitialLog.notice("UMP update or form failed, code \((error as NSError).code, privacy: .public)")
         }
-        // UMP may retain a valid decision after a transient update/form error.
-        // Only the SDK's live permission may authorize a request.
         consentChecked = ConsentInformation.shared.canRequestAds
         await refreshEligibility()
     }
@@ -196,7 +185,6 @@ struct AdFrequency {
                 interstitialLog.notice("No interstitial: \(desk.placements.interstitialIssue, privacy: .public)")
             }
         }
-        // Keep privacy choices available even when there is no eligible placement.
         guard let desk, consentChecked, [1, 3, 5].contains(where: { placement($0) != nil }),
               ConsentInformation.shared.canRequestAds else {
             ready = false
@@ -244,7 +232,6 @@ struct AdFrequency {
         cached = nil
         guard preload == nil, Date() >= retryAfter,
               account?.window?.windowScene?.activationState == .foregroundActive else { return }
-        // Cooldown applies to impressions, not to loading the next ad.
         preload = Task { @MainActor [weak self] in
             guard !Task.isCancelled else { return }
             guard self?.eligible(3)?.id == id else {
@@ -295,7 +282,6 @@ struct AdFrequency {
               window.windowScene?.activationState == .foregroundActive,
               let controller = window.rootViewController, controller.presentedViewController == nil,
               controller.viewIfLoaded?.window === window else { skip("no active presenter"); return }
-        // The current operation consumes a ready ad or skips it permanently.
         self.cached = nil
         let item = cached.ad
         do { try item.canPresent(from:controller) }
@@ -313,14 +299,10 @@ struct AdFrequency {
         }
         desk.changed()
     }
-    // The loading screen owns a single opportunity. An SDK response never
-    // reopens it after a timeout, navigation or an incoming share.
     func beginLaunch() {
         guard launchPending, launchTimer == nil else { return }
         guard desk?.online == true else { finishLaunch("no signed-in session"); return }
         guard account?.launch.code == nil else { finishLaunch("share takes priority"); return }
-        // Only fetch consent status in parallel with the account requests.
-        // Forms, SDK initialization and ad requests still go through prepare().
         consentUpdate = updateConsentInfo()
         launchLog.info("Preparing account, configuration and consent")
         limitLaunch("preparation timed out")
@@ -388,13 +370,10 @@ struct AdFrequency {
             return
         }
         guard let id = available(1) else { finishLaunch("SDK or placement unavailable"); return }
-        // UMP may still be dismissing its view. The presenter is needed only
-        // after the ad is loaded, when we can check the actual foreground scene.
         guard desk?.atRoot == true, account?.launch.code == nil else {
             finishLaunch("navigation took priority")
             return
         }
-        // Start the load budget here, after profile, UMP and SDK initialization.
         limitLaunch("ad load timed out")
         launchLog.info("Loading app open ad")
         launchRequest = Task { @MainActor [weak self] in
@@ -466,8 +445,6 @@ struct AdFrequency {
         }
         if slot == 3 {
             interstitialLog.notice("Impression recorded")
-            // Start warming one replacement now. It still needs a new user
-            // action and a fresh frequency check before it can be presented.
             preloadInterstitial()
         }
         var info: Map = ["format":slot == 1 ? "App open" : slot == 3 ? "Interstitial" : "Rewarded",

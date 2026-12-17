@@ -122,7 +122,6 @@ void main() {
           if (args['route'] == 'resource/folder') {
             final body = Map<String, Object>.from(args['body']);
             createdFolders.add(body);
-            // The listing deliberately lags behind the POST.
             return {...body, 'id': 17, 'isFolder': true, 'fileSize': null};
           }
           if (args['route'] == 'land-page/info_by_links') {
@@ -163,7 +162,6 @@ void main() {
     });
     await tester.pumpWidget(const StowApp());
     if (waitingForAd) {
-      // Opening animates continuously until the native decision arrives.
       await tester.pump();
       await tester.pump();
       return;
@@ -344,8 +342,6 @@ void main() {
     final context = tester.element(find.byType(Incoming));
     final node = watch(context).inventory[3]!;
     for (final played in [false, true]) {
-      // No media URL is supplied. Exercise the player's acknowledgement
-      // separately from merely visiting the preview route.
       unawaited(preview(context, node, [node], fromFolder: true));
       await tester.pumpAndSettle();
       if (played)
@@ -395,7 +391,6 @@ void main() {
       await tester.pumpAndSettle();
       Navigator.pop(tester.element(find.byType(Transfers)));
       await tester.pump();
-      // The host may send the same window insets during a Cupertino pop.
       layoutInfo.value = {
         'width': 402.0,
         'height': 874.0,
@@ -604,7 +599,6 @@ void main() {
     expect(find.text('Watch an ad for 20 B'), findsNothing);
     expect(desk.transfers.jobs, isEmpty);
     expect(pickedSources, ['photos']);
-    // Another device occupies one byte before the user confirms the upload.
     drive.add({
       'id': 9,
       'parentId': 0,

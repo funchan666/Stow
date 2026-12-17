@@ -4,7 +4,6 @@
 DerivedData/
 Config/*.local.xcconfig
 *.xcuserstate
-.ai-memory/
 .dart_tool/
 .flutter-plugins*
 .packages

@@ -334,7 +334,6 @@ class Entry {
     return entry;
   }
 
-  // Transfers.json was written by JSONEncoder, which uses 2001-01-01 UTC as its date epoch.
   static const epoch = 978307200;
   factory Entry.stored(Json m) {
     final seconds = m['date'] as num?;
@@ -389,7 +388,6 @@ class Storage {
   final locked = <int>{};
   int? used, available;
   Storage(Map<int, Entry> index, int? capacity) {
-    // Group each bound tree once. A personal directory does not merge independent saves.
     final roots = <int, int>{};
     for (final item in index.values.where((e) => !e.personal)) {
       var root = item.node!, parent = item.parent!;

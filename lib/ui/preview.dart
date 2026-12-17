@@ -13,7 +13,6 @@ Future<void> preview(
   final files = list.where((e) => !e.folder).toList();
   final index = files.indexWhere((f) => f.id == file.id);
   if (index < 0) return;
-  // A saved share and its My drive entry should lead to the same review and resume point.
   final desk = watch(context);
   if (desk.storage.available != null && desk.isLocked(file)) {
     await lockedFile(context, desk, file);
@@ -24,11 +23,9 @@ Future<void> preview(
     if (source.node != null || source.local != null) continue;
     try {
       final copy = desk.granted(source);
-      // A bound node can have a custom name without its original extension.
       if (source.video) copy.isMovie = true;
       files[i] = copy;
     } on Issue {
-      // Keep unsaved neighbors in order. Opening one still requires access.
     }
   }
   FocusScope.of(context).unfocus();
@@ -49,7 +46,6 @@ Future<void> preview(
   );
   final blocked = await Navigator.push<Entry>(context, page);
   if (blocked == null && fromFolder && playedVideo) {
-    // Let the player leave the screen before presenting over its source folder.
     await page.completed;
     await owner.interstitial(desk, source, _InterstitialTrigger.folderReturn);
     return;
@@ -217,8 +213,6 @@ class _PreviewState extends State<Preview> {
       controls = true;
     });
     try {
-      // A shared file can be renamed without an extension. Check once, when
-      // its type is known, and always before creating the player.
       final knownVideo = original.video;
       if (openedByTap && knownVideo) {
         await checkPlay();
@@ -226,8 +220,6 @@ class _PreviewState extends State<Preview> {
       }
       Entry file = original;
       if (original.local == null) {
-        // An already verified download can play without a fresh network read.
-        // localCopy still checks the current account, node and lock status.
         final cached = d.transfers.localCopy(original);
         if (cached == null ||
             !cached.offline ||

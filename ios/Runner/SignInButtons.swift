@@ -17,7 +17,6 @@ final class SignInButtonsFactory: NSObject, FlutterPlatformViewFactory {
     }
 }
 
-// Keep the SDKs in charge of their artwork, labels, accessibility and press states.
 @MainActor private final class SignInButtons: UIView, @preconcurrency FlutterPlatformView {
     private let apple = ASAuthorizationAppleIDButton(
         authorizationButtonType: .signIn,
@@ -77,9 +76,6 @@ final class SignInButtonsFactory: NSObject, FlutterPlatformViewFactory {
         guard height > 0, bounds.width > 0 else { return }
         apple.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
 
-        // GoogleSignIn 9.2 fixes the control at 48 pt with a 4 pt shadow
-        // margin. Scale the entire row uniformly, keeping the SDK's own
-        // frame untransformed when it updates its press and disabled states.
         let inset: CGFloat = 4
         let faceHeight = wideSize.height - 2 * inset
         let scale = height / faceHeight
@@ -89,14 +85,10 @@ final class SignInButtonsFactory: NSObject, FlutterPlatformViewFactory {
         googleRow.layer.cornerRadius = radius / scale
         googleRow.layer.borderWidth = 1 / scale
 
-        // Both the SDK icon and title use fixed leading coordinates. Center
-        // their coordinate space while leaving the full control tappable.
         let frame = googleRow.bounds.insetBy(dx: -inset, dy: -inset)
         google.style = frame.width >= wideSize.width ? .wide : .standard
         let naturalWidth = google.sizeThatFits(.zero).width
         google.frame = frame
-        // The visible mark starts about 8 pt closer to the leading edge
-        // than the label ends to the trailing edge in the SDK's natural size.
         google.bounds.origin.x = (naturalWidth - frame.width) / 2 - 4
         google.contentScaleFactor = max(1, traitCollection.displayScale) * scale
         google.setNeedsDisplay()

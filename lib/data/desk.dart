@@ -35,7 +35,6 @@ class ReviewBatch {
   int get reviewed => counts.values.fold(0, (sum, n) => sum + n);
   int get unavailable => ids.length - files.length;
 
-  // Never silently omit a missing or locked Keep file from a delivery.
   bool get canShare =>
       kept.isNotEmpty &&
       kept.length == counts['Keep'] &&
@@ -167,7 +166,6 @@ class Desk extends ChangeNotifier {
   Future<void> _prepareAds() async {
     await account('consent');
     if (!active) return;
-    // A skipped launch ad need not wait for the drive or its cover images.
     _consentDone = true;
     if (guide != null) onGuideReady?.call();
   }
@@ -202,7 +200,6 @@ class Desk extends ChangeNotifier {
   List<String> strings(String key) => List<String>.from(record[key] ?? []);
   bool get rememberSearches => record['rememberSearches'] != false;
 
-  // Order history writes independently of network replies, including Clear.
   Future<void> _historyWrite = Future<void>.value();
 
   Future<void> _updateHistory(Future<void> Function() write) {
@@ -247,7 +244,6 @@ class Desk extends ChangeNotifier {
     'reviewBatch': {for (final file in files) if (!file.folder) file.id}.toList(),
   });
 
-  // Share the same per-file decisions with Reviews. Only the selection is saved.
   ReviewBatch get reviewBatch {
     final ids = batchIds;
     final entries = {for (final file in all) file.id: file};
@@ -412,8 +408,6 @@ class Desk extends ChangeNotifier {
     });
   }
 
-  // A new upload can have no short link. createFile has already verified the
-  // node, parent and byte count before the queue saves either of these IDs.
   void _restoreFileSizes(Map<int, Entry> index) {
     for (final job in transfers.jobs) {
       if (!job.uploading) continue;
@@ -425,8 +419,6 @@ class Desk extends ChangeNotifier {
       item.size ??= job.item.size;
     }
 
-    // Several saves may reference the same file. Recover only unambiguous
-    // byte counts and still charge each independent save to its own node.
     String? key(Entry file) {
       if (file.flowId != null && file.flowId != '0')
         return 'flow:${file.flowId}';
@@ -496,7 +488,6 @@ class Desk extends ChangeNotifier {
     final created = inventory[createdFolderId];
     if (created != null &&
         (created.parent == 0 || index[created.parent]?.personal == true)) {
-      // The first read may still be serving the pre-create listing.
       index.putIfAbsent(created.node!, () => created);
     }
     createdFolderId = null;
@@ -622,8 +613,6 @@ class Desk extends ChangeNotifier {
               : source != null && (source == f.source || source == f.virtual)),
     );
     if (matches.isEmpty) throw Issue.unsaved;
-    // An unrelated file with an unknown size cannot turn a missing copy into
-    // a playable one. Only existing copies need a complete lock calculation.
     if (storage.available == null) throw Issue.refresh;
     return matches.where((f) => !isLocked(f)).firstOrNull ??
         (throw Issue.locked);
@@ -697,8 +686,6 @@ class Desk extends ChangeNotifier {
       try {
         folder = Entry.read(row, cloud: true);
       } on Issue {
-        // A partial acknowledgement is safe to look up by ID. Never repeat
-        // the POST or assume an existing folder with the same name is ours.
         try {
           final siblings = await api.tree(parent: parent);
           folder = siblings.where((e) => e.node == id).firstOrNull;
@@ -717,8 +704,6 @@ class Desk extends ChangeNotifier {
         'Couldn’t confirm the new folder. Check My drive before trying again.',
       );
     }
-    // A confirmed empty personal folder changes no byte totals. Supersede
-    // older reads without making this write depend on a full drive refresh.
     _advanceDrive(createdFolder: folder.node);
     inventory = {...inventory, folder.node!: folder};
     if (kDebugMode) debugPrint('StowFolder creation confirmed');

@@ -8,7 +8,6 @@ import 'package:xml/xml.dart';
 import 'gateway.dart';
 import 'models.dart';
 
-/// Signed requests have a separate client with no Ecloud credentials or redirects.
 class MultipartUpload {
   MultipartUpload(this.api, this.rate, this.progress);
   final Gateway api;
@@ -17,7 +16,6 @@ class MultipartUpload {
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 40);
   bool _cancelled = false;
 
-  // Never log file names, hashes, session IDs, object keys or signed URLs.
   void _trace(String stage) {
     if (kDebugMode) debugPrint('StowUpload $stage');
   }
@@ -254,7 +252,6 @@ class MultipartUpload {
       _trace('init InstantUpload=$instant');
       final key = requiredText(init['fileKey']),
           session = requiredText(init['sessionId']);
-      // Only an explicit instant hit can bypass S3, even for a small file.
       final uploadedParts = instant ? 0 : await _parts(file, size, key, init);
       if ((await file.stat()).modified != before.modified)
         throw const Issue('The local file changed during transfer.');

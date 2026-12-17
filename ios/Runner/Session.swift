@@ -71,8 +71,6 @@ struct Limits {
     }
 }
 
-
-// Credentials, StoreKit and consent stay on iOS. Flutter owns navigation and file state.
 @MainActor final class Session {
     let id = UUID().uuidString
     let clock = Date()
@@ -290,7 +288,6 @@ extension Session {
                                       options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
         }
         if let patch = args["record"] as? Map {
-            // Keep reward and ad state owned by the native consent callback.
             var fields = try JSONSerialization.jsonObject(with:JSONEncoder().encode(record)) as? Map ?? [:]
             for name in ["recents","lastOpened","proof","reviewBatch","progress","searches","rememberSearches",
                          "tutorial","videoTutorial","loop","speed","pendingSaves","remindDay","welcome"] {

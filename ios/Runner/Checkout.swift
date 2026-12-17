@@ -165,7 +165,6 @@ private struct ReceiptBinding: Codable {
             throw Issue("The store transaction has not been confirmed.")
         }
     }
-    // Retry only while an order binding or the server's entitlement may still arrive.
     @discardableResult private func deliver(_ tx: Transaction, current: Bool = false) async -> Bool {
         guard let desk, desk.online, !Task.isCancelled, tx.environment == .sandbox,
               Plan.all.contains(where: { $0.id == tx.productID }) else { return false }
@@ -242,7 +241,6 @@ private struct ReceiptBinding: Codable {
         guard let desk, desk.online else { return false }
         let waiting = await collectTransactions(includeCurrent:true)
         guard desk.online, !Task.isCancelled else { return false }
-        // The server can already know this account even without a local order.
         await desk.updateProfile()
         guard desk.online, !Task.isCancelled else { return false }
         if desk.member == true {

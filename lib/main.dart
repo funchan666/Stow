@@ -258,7 +258,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     dispatch();
   }
 
-  // Lifecycle, route and workspace callbacks can occur during a navigator update.
   void dispatch() {
     if (pending == null || _dispatchScheduled || !mounted) return;
     _dispatchScheduled = true;
@@ -290,8 +289,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         top == null ||
         !top.isCurrent)
       return;
-    // Only an automatic prompt yields to a newly delivered share.
-    // Do not close a user-initiated confirmation or purchase.
     if (top.settings == _automaticVideoPrompt) {
       nav.pop();
       return;
@@ -334,7 +331,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
           top.pageKey.currentState?.offerSingleVideo();
         }
       } else {
-        // A native sheet can cover Flutter without a route or lifecycle change.
         _linkRetry?.cancel();
         _linkRetry = Timer(const Duration(milliseconds: 300), dispatch);
       }
@@ -364,8 +360,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       skip('another action is active');
       return;
     }
-    // Use the route at the point of the tap/pop. The native visibility
-    // notification travels separately and may describe the previous page.
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         source is! PageRoute ||
         !source.isCurrent ||
@@ -381,14 +375,12 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     try {
       await d.api.call('interstitial', {'trigger': trigger.name});
     } catch (error) {
-      // Ad delivery is optional. Never turn a save or playback into an error.
       debugPrint(
         'Interstitial ${trigger.name}: bridge failed (${error.runtimeType})',
       );
     }
   }
 
-  // A brief quiet period on the result screen. Never queue a request for later.
   void scheduleRating(BuildContext source, Desk d) {
     final page = ModalRoute.of(source);
     bool eligible() =>
@@ -417,7 +409,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       try {
         await d.api.call('requestRating');
       } catch (_) {
-        // An optional StoreKit prompt must never turn a completed task into an error.
       }
     });
   }

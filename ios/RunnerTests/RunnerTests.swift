@@ -227,9 +227,9 @@ final class RunnerTests: XCTestCase {
     @MainActor func testGoogleRestorationDistinguishesMissingExpiredAndTransientCredentials() async {
         let sdk = "com.google.GIDSignIn"
         let cases: [(NSError, Int, Bool)] = [
-            (NSError(domain:sdk,code:-4),2,true), // No authorization in Keychain
-            (NSError(domain:sdk,code:-2),2,false), // Keychain unavailable
-            (NSError(domain:sdk,code:-11),1,true), // Expired refresh token
+            (NSError(domain:sdk,code:-4),2,true),
+            (NSError(domain:sdk,code:-2),2,false),
+            (NSError(domain:sdk,code:-11),1,true),
             (NSError(domain:"org.openid.appauth.oauth_token",code:-10),1,true),
             (NSError(domain:NSURLErrorDomain,code:NSURLErrorNotConnectedToInternet),1,false),
             (NSError(domain:"other",code:-4),1,false)

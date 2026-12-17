@@ -1,6 +1,5 @@
 part of '../main.dart';
 
-// Keep the canvas in sync with the launch storyboard and native media view.
 const page = Color(0xfff4f9ff),
     paper = Color(0xffffffff),
     ink = Color(0xff192f49),
@@ -59,7 +58,6 @@ Duration ease(BuildContext c, [int ms = 190]) =>
 BoxDecoration surface(Color color, [double radius = panelRadius]) =>
     BoxDecoration(color: color, borderRadius: BorderRadius.circular(radius));
 
-// A lazy list shares one continuous paper surface without nesting scroll views.
 BoxDecoration rowSurface(int index, int count) => BoxDecoration(
   color: paper,
   borderRadius: BorderRadius.vertical(
@@ -285,7 +283,6 @@ Widget primary(
   );
 }
 
-// Fixed actions stay together as the usable width changes, including inside a Band.
 Widget actionPair(
   Widget first,
   Widget second, {
@@ -870,8 +867,6 @@ class Screen extends StatelessWidget {
   );
 }
 
-// Measure only fixed controls in the same logical coordinate space as the host view.
-// The outer band stays put when the inner row moves away from a crease or camera.
 class Band extends StatefulWidget {
   const Band({required this.child, this.bottom = false, super.key});
   final Widget child;
@@ -893,8 +888,6 @@ class _BandState extends State<Band> {
           if (!mounted || !identical(info, layoutInfo.value)) return;
           final box = context.findRenderObject();
           if (box is! RenderBox || !box.hasSize) return;
-          // A Cupertino push shifts the previous page sideways. Its temporary
-          // translation must not become a permanent safe-area inset.
           final page = route is PageRoute
               ? route.subtreeContext?.findRenderObject()
               : null;

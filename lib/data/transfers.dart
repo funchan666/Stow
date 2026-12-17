@@ -41,7 +41,6 @@ class Transfer {
   String? reason;
   Entry? output;
   int? ecloudId;
-  // Zero is an explicit instant hit. Older records have no upload path.
   int? uploadedParts;
   bool cancelled = false;
   Json checkpoint = {};
@@ -96,8 +95,6 @@ class TransferQueue {
   final Map<String, Completer<void>> _waiters = {};
   int _lastTick = 0;
 
-  // Only reuse copies whose recorded identity still matches this account.
-  // Never infer a cloud file from the name or start a download for a tile.
   Map<String, Entry>? _localCopies;
 
   Map<String, Entry> _copyIndex({bool includeOffline = true}) {
@@ -229,7 +226,6 @@ class TransferQueue {
     return desk.storage.available ?? (throw UploadCheck.usage);
   }
 
-  // Retry only the inconclusive read, never a picker, S3 request or write.
   Future<void> refreshForUpload([Transfer? job]) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       var reading = UploadCheck.account;
@@ -245,7 +241,6 @@ class TransferQueue {
         }
       } on Exception catch (error) {
         if (!desk.active || job?.cancelled == true) rethrow;
-        // A concurrent drive write invalidated the read, not this upload.
         if (reading == UploadCheck.drive &&
             error == Issue.cancelled &&
             attempt == 0) {
@@ -295,7 +290,6 @@ class TransferQueue {
     _rateFor(size);
   }
 
-  // Both the capacity sheet and enqueue use the same selection and reservations.
   ({List<Entry> fresh, int total, int queuedBytes, int available}) uploadPlan(
     List<Entry> files,
     int parent,
@@ -339,7 +333,6 @@ class TransferQueue {
       }
     }
     desk.api.check();
-    // The queue can advance during the file checks. Reserve only verified files.
     final current = uploadPlan(plan.fresh, parent);
     if (current.total > current.available) throw Issue.space;
     if (retry != null) {
@@ -439,8 +432,6 @@ class TransferQueue {
     if (t.cancelled) throw Issue.cancelled;
   }
 
-  // An uploaded node may have no media URL. Keep the offline copy independent
-  // so removing either file never removes the other one.
   Future<Json?> _copyOriginal(Transfer job, Entry node) async {
     if (node.file != null || node.stream != null) return null;
     Entry? sourceFile() {
@@ -558,7 +549,6 @@ class TransferQueue {
       if (desk.active) {
         await desk.run(() async {
           await persist();
-          // Keep the old copy until its replacement has been recorded.
           final old = replaced, next = job.output;
           if (job.state != 'complete' || old == null || !old.offline ||
               next == null || !next.offline) return;
@@ -612,7 +602,6 @@ class TransferQueue {
     );
   }
 
-  // Once createFile has returned an ID, retry only the inventory read.
   Future<void> _reconcile(Transfer job, int id) async {
     progress(job.id, job.item.size!, job.item.size, phase: 'Checking My drive');
     desk.invalidate();
