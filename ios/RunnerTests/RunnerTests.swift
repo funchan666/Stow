@@ -135,6 +135,29 @@ final class RunnerTests: XCTestCase {
         XCTAssertThrowsError(try gateway.unpack(success,ok,route:Gateway.logOffRoute))
     }
 
+    @MainActor func testSignInSeparatesHTTPAndServiceErrorsWithoutEchoingTheResponse() throws {
+        let gateway = Gateway()
+        defer { gateway.close() }
+        for provider in ["apple", "google"] {
+            let route = "auth/" + provider + "-login"
+            let request = try gateway.request(route, method:"POST")
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.path, Setup.value("API_PREFIX") + "/" + route)
+            XCTAssertNil(request.value(forHTTPHeaderField:"Authorization"))
+            let serviceError = Data(#"{"code":500,"msg":"private detail"}"#.utf8)
+            for (status, payload, expected) in [
+                (200, serviceError, "HTTP 200, code 500"),
+                (500, serviceError, "HTTP 500, code 500"),
+                (500, Data("private detail".utf8), "HTTP 500")
+            ] {
+                let response = try XCTUnwrap(HTTPURLResponse(url:url, statusCode:status, httpVersion:nil, headerFields:nil))
+                XCTAssertThrowsError(try gateway.unpack(payload, response, route:route)) { error in
+                    XCTAssertEqual((error as? Issue)?.description, "Sign-in failed (\(expected)). Try again later.")
+                }
+            }
+        }
+    }
+
     @MainActor func testRequestOmitsInputAndPreservesLanguage() async throws {
         let gateway = Gateway()
         defer { gateway.close() }

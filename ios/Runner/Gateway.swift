@@ -191,6 +191,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         let apple = route == "auth/apple-login" || route == "/app-api/member/auth/refresh-token"
         guard (200...299).contains(http.statusCode), code == 0 || (apple && code == 200) else {
+            if route == "auth/apple-login" || route == "auth/google-login" {
+                // Keep HTTP failures distinct from errors in a successful HTTP response.
+                let detail = code.map { ", code \($0)" } ?? ""
+                throw Issue("Sign-in failed (HTTP \(http.statusCode)\(detail)). Try again later.")
+            }
             if code == 409 || http.statusCode == 409 { throw Issue("This folder is still syncing. Try again shortly.") }
             throw Issue("Request failed (\(code.map(String.init) ?? String(http.statusCode))). Try again.")
         }
