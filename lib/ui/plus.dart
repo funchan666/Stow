@@ -470,9 +470,34 @@ _Plan? _pricedPlan(Json item) {
 
 class _PlusPageState extends State<PlusPage> {
   late Desk d;
-  _Plan? selected;
+  String? selectedID;
   String? pending;
   bool requested = false;
+  bool awaitingPayment = false;
+  String? lastCompletion;
+
+  _Plan? selection(List<Json> plans) {
+    final available = plans
+        .map(_pricedPlan)
+        .whereType<_Plan>()
+        .where((plan) => plan.state == null)
+        .toList();
+    final hasPlan = plans.any((p) => p['held'] == true || p['next'] == true);
+    return available.where((p) => p.id == selectedID).firstOrNull ??
+        (hasPlan && available.length > 1 ? null : available.firstOrNull);
+  }
+
+  void checkCompletion(String? completion) {
+    if (!awaitingPayment || completion == null || completion == lastCompletion) {
+      return;
+    }
+    awaitingPayment = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && d.active && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).maybePop();
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -483,16 +508,15 @@ class _PlusPageState extends State<PlusPage> {
   }
 
   Future<void> perform(String method, {_Plan? quote}) async {
-    if (pending != null) return;
+    if (pending != null || d.profile['plusBusy'] == true) return;
     if (method == 'purchase') {
       if (quote == null ||
-          quote != selected ||
-          quote.state != null ||
-          d.profile['plusBusy'] == true ||
           d.profile['pricingBusy'] == true ||
-          !rows(d.profile['plans']).map(_pricedPlan).contains(quote)) {
+          quote != selection(rows(d.profile['plans']))) {
         return;
       }
+      lastCompletion = text(d.profile['purchaseCompletion']);
+      awaitingPayment = true;
     }
     setState(() {
       requested = true;
@@ -506,26 +530,35 @@ class _PlusPageState extends State<PlusPage> {
   Widget build(BuildContext c) {
     d = watch(c);
     final p = d.profile;
+    checkCompletion(text(p['purchaseCompletion']));
     final checking =
         !requested || pending == 'prices' || p['pricingBusy'] == true;
     final busy = checking || pending != null || p['plusBusy'] == true;
     final plans = rows(p['plans']);
     final priced = plans.map(_pricedPlan).whereType<_Plan>().toList();
-    final hasPlan =
-        d.member == true ||
-        plans.any((p) => p['held'] == true || p['next'] == true);
-    final chosen = priced.contains(selected) ? selected : null;
+    final subscribed = plans.any((p) => p['held'] == true || p['next'] == true);
+    final hasPlan = d.member == true || subscribed;
+    final chosen = selection(plans);
     final manage = chosen == null && hasPlan;
     final issue = checking
         ? null
         : text(p['pricing']) ??
-              (priced.isEmpty ? 'Could not load App Store prices.' : null);
+              (priced.isEmpty
+                  ? 'Could not load App Store prices.'
+                  : priced.length < plans.length
+                  ? 'Only plans with a local App Store price are available.'
+                  : null);
     final status = text(p['status']);
     final submitLabel = switch (pending) {
       'recover' => 'Restoring purchases…',
-      'purchase' => 'Confirming purchase…',
+      _ when p['restoringPurchases'] == true => 'Restoring purchases…',
+      _ when p['plusBusy'] == true || pending == 'purchase' =>
+        'Contacting the App Store…',
       'manage' => 'Opening subscriptions…',
+      _ when checking => 'Checking prices…',
       _ when manage => 'Manage subscription',
+      _ when chosen != null && subscribed =>
+        'Switch for ${chosen.price} ${chosen.period.toLowerCase()}',
       _ when chosen != null =>
         'Subscribe for ${chosen.price} ${chosen.period.toLowerCase()}',
       _ => 'Subscribe',
@@ -550,24 +583,15 @@ class _PlusPageState extends State<PlusPage> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (checking)
-                Container(
-                  decoration: surface(paper, 20),
-                  child: busyText('Checking App Store prices…'),
-                )
-              else ...[
-                for (final item in priced)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _PlanOption(
-                      plan: item,
-                      selected: item == chosen,
-                      onTap: busy || item.state != null
-                          ? null
-                          : () => setState(() => selected = item),
-                    ),
-                  ),
-                if (issue != null) failed(issue, () => perform('prices')),
+              for (final plan in plans)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: planRow(plan, chosen, busy),
+                ),
+              if (checking) busyText('Checking App Store prices…'),
+              if (issue != null) ...[
+                Text(issue, style: small, textAlign: TextAlign.center),
+                link('Check local prices', busy ? null : () => perform('prices')),
               ],
               if (!manage)
                 link(
@@ -620,6 +644,43 @@ class _PlusPageState extends State<PlusPage> {
           textAlign: TextAlign.center,
         ),
       ], gap: 10),
+    );
+  }
+
+  Widget planRow(Json row, _Plan? chosen, bool busy) {
+    final plan = _pricedPlan(row);
+    if (plan != null) {
+      return _PlanOption(
+        plan: plan,
+        selected: plan == chosen,
+        onTap: busy || plan.state != null
+            ? null
+            : () => setState(() => selectedID = plan.id),
+      );
+    }
+    final reference = text(row['reference']);
+    return Semantics(
+      container: true,
+      enabled: false,
+      child: Container(
+        decoration: surface(paper, 20),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+        child: stackOf(
+          [
+            if (row['held'] == true) Text('Current', style: accentLabel)
+            else if (row['next'] == true) Text('Scheduled', style: accentLabel),
+            Text(text(row['name']) ?? 'Stow Plus', style: strong),
+            Text(
+              reference == null
+                  ? 'Local price unavailable'
+                  : 'US reference price · $reference',
+              style: small,
+            ),
+          ],
+          gap: 3,
+          align: CrossAxisAlignment.start,
+        ),
+      ),
     );
   }
 }

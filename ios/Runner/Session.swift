@@ -214,19 +214,22 @@ extension Session {
             "adBusy":ads.presenting || ads.loading,
             "welcome":record.welcome, "remindDay":record.remindDay,
             "today":String(Int(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)),
-            "plusBusy":billing.busy, "pricingBusy":billing.loading,
+            "plusBusy":billing.busy, "pricingBusy":billing.loading, "restoringPurchases":billing.restoring,
             "plans":Plan.all.map { plan -> Map in
                 var data: Map = ["id":plan.id, "name":plan.title, "held":billing.held.contains(plan.id),
                                  "next":billing.next.contains(plan.id)]
                 if let product = billing.products[plan.id] {
-                    data["name"] = product.displayName
+                    data["name"] = Plan.name(product)
                     data["price"] = product.displayPrice
                     data["period"] = Plan.period(product)
+                } else {
+                    data["reference"] = plan.reference
                 }
                 return data
             }
         ]
         state["pricing"] = billing.pricing
+        state["purchaseCompletion"] = billing.completion
         state["status"] = billing.status
         state["base"] = limits.base
         state["member"] = member
