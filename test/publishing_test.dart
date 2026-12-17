@@ -694,6 +694,33 @@ void driveContract() {
   });
 
   test(
+    'A batch reserves queued uploads once and respects the per-file cap',
+    () {
+      setUpDrive();
+      desk.profile.addAll({'maxBytes': 10, 'rate': 37500});
+      desk.storage = Storage({}, 12);
+      Entry video(String name, int size) => Entry(
+        id: 'device:$name',
+        name: name,
+        local: 'Local/$name',
+        size: size,
+      );
+      final queued = video('first.mp4', 7);
+      final next = video('second.mp4', 6);
+      desk.transfers.jobs.add(Transfer(queued, true, 0));
+      final plan = desk.transfers.uploadPlan([queued, next, next], 0);
+      expect(plan.fresh, [next]);
+      expect(plan.queuedBytes, 7);
+      expect(plan.total, 13);
+      expect(plan.available, 12);
+      expect(
+        () => desk.transfers.uploadPlan([video('large.mp4', 11)], 0),
+        throwsA(isA<UploadRestriction>()),
+      );
+    },
+  );
+
+  test(
     'A fresh recording reaches S3 after an instant upload with no tree size',
     () async {
       setUpDrive();
