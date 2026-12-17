@@ -277,9 +277,7 @@ class Account extends StatelessWidget {
             }, secondary: d.online),
             gap,
             Text(
-              'Stow ' +
-                  (text(state.info['version']) ?? '') +
-                  '  ·  Test environment',
+              'Stow ${text(state.info['version']) ?? ''}'.trim(),
               textAlign: TextAlign.center,
               style: small.copyWith(fontSize: 12),
             ),
@@ -458,15 +456,14 @@ class _PolicyState extends State<Policy> {
             stackOf([
               art('EmptyNotes', height: 88),
               Text(
-                'Sandbox information',
+                'Page unavailable',
                 style: heading,
                 textAlign: TextAlign.center,
               ),
               Text(
-                name == 'PRIVACY_URL'
-                    ? 'Online features send account details, searches, shared links and selected files to the test service. Google may use device and network information to deliver ads and prevent fraud. You can manage search history and hidden shares in Privacy & safety. Use non-sensitive files only. The full privacy policy is not configured.'
-                    : 'This build is for testing. Only upload and share files you have permission to distribute. Test data may be removed. The public terms are not configured.',
+                'The link for this page is missing.',
                 style: body,
+                textAlign: TextAlign.center,
               ),
             ]),
             24,

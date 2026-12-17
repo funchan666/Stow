@@ -1,12 +1,14 @@
-# Stow · Flutter 沙盒工程
+# Stow · Flutter
 
-[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [测试环境](Config/Sandbox.xcconfig) · [雾蓝配色与插画](Design/Woodcut/Sky/Art.md) · 旧版紫色静态稿 [24 屏](Design/Overview/Product/Stow-Product-HD.png) / [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg)
+[Flutter 入口](lib/main.dart) · [依赖](pubspec.yaml) · [iOS 工作区](ios/Runner.xcworkspace) · [生产配置](Config/Production.xcconfig) · [雾蓝配色与插画](Design/Woodcut/Sky/Art.md) · 旧版紫色静态稿 [24 屏](Design/Overview/Product/Stow-Product-HD.png) / [手机双列图](Design/Overview/Product/Stow-Product-Mobile.jpg)
 
-Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，目标为 iOS 17 及以上的 iPhone 和 iPad，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。签名团队尚未配置。
+Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，当前 Runner 目标为 iOS 17 及以上的 iPhone，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。自动签名团队为 `JPTS6M4T5B`。
 
 [登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
 
-**Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `preapi.fun800.click`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
+**Debug、Profile 和 Release 都连接生产服务，Apple 购买与恢复仍限沙盒。** 业务 `packageName` 为 `io.velmori.stow`，发行配置 `name` 保持 `Stow`。打包 Bundle ID 暂留 `im.seex.lobo`，安装可能覆盖同标识的测试应用。正式分发前须核对签名、Apple 登录与 Google iOS 客户端绑定，以及正式商品和支付环境。
+
+业务主机为 `https://b1wyazh.stow.lol`，上传主机为 `https://up.stow.lol`。两者的网盘前缀均为 `/app-api/stow`。令牌刷新沿用 `/app-api/member/`，下单和验单沿用 `/app-api/flow/`，均走业务主机。凭证和账户目录按业务主机、包名和发行名隔离，原测试环境的登录态和本机记录不会自动带入。可在不提交的 `Config/Production.local.xcconfig` 中覆盖配置。
 
 ## 文件和审阅
 
@@ -30,14 +32,14 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 - **共享内容** 首页合集与分享接收页提供 Block this share 和 Report and hide。操作成功后当前账户在本机隐藏对应分享及已知别名，已转存的副本保留。记录写入受保护、排除备份的账户目录。读取失败时暂停展示外部分享。Account → Privacy & safety → Hidden shares 可查看、解除屏蔽或主动分享举报记录。分享标识可能授予访问权限。当前没有自动举报渠道或可靠的发布者标识。
 - **搜索** Paste 只填入文本。提交或点击历史记录时，原文及用户 ID 送到 search-check。命中后用返回的短码直接打开与 Scheme 相同的分享接收页。无匹配、已屏蔽或失败时留在搜索页。搜索历史默认开启，按账户在本机保留最近 15 条非空白提交，包括粘贴后提交的完整链接，重复搜索置顶。Account → Privacy & safety 可关闭或清空历史，保留之前明确关闭的设置。清理活动并退出会清除本机搜索、最近打开记录和播放位置，保留账户、文件、审阅和屏蔽记录。Recents 仍可按文件日期展示文件。
-- **账号注销** 在线账户从 Account → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/ecloud/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
+- **账号注销** 在线账户从 Account → Delete account 进入，确认后以当前会员令牌请求 `POST /app-api/stow/auth/log-off`，无查询参数和请求体。仅在 HTTP 成功、业务码为 0 且 `data` 为布尔值 true 时结束会话、移除本机登录凭证并清理活动记录。失败不会自动重发。普通退出只结束会话。服务端逻辑删除账号，网盘文件、分享和订单保留。用户可先处理文件、停止分享或管理 App Store 订阅。本机文件和审阅保留。送审前仍需确认关联数据的处置及 Apple 登录令牌撤销。
 - **广告** 启动时更新同意状态，仅在 UMP 的 `canRequestAds` 允许请求、账号确认为免费且有匹配广告位时启动广告 SDK。若更新或表单出错，仍由 UMP 判断之前的选择是否有效。请求普通受众的非个性化广告，关闭发布商第一方标识、SDK 自动崩溃上报和启动时的中介初始化。Account → Report an ad 可查看说明、复制本次会话最近一次展示的响应 ID（如有）并打开 Google 表单。广告关闭由 SDK 提供。正式隐私披露仍需确认服务端的日志保留与 SDK 实际行为。
 
 清理活动并退出或注销会结束当前审阅批次。注销成功还会清除本机缓存的分享地址与待转存记录。账号服务保留的分享链接是否可用仍由服务端决定。
 
 ## 引导和弹窗
 
-- **广告位来源** 当前 Debug 和 Release 都使用沙盒的 Google 示例 `AD_APP`。开屏、插页和激励固定使用 [Google 官方 iOS 测试单元](https://developers.google.com/admob/ios/test-ads)，即使后台没有返回广告列表也可加载。接口仍可配置各类型的展示间隔。生产环境换成正式 `AD_APP` 后，只采用 `getV2.data.adList` 中与当前 App ID 和发布商匹配的 Google 广告位，缺失时跳过该类型，不回退测试单元。
+- **广告位来源** 三种构建均使用正式 AdMob App ID `ca-app-pub-4423220037289714~1780059799`。开屏、插页和激励只采用 `getV2.data.adList` 中与当前 App ID 和发布商匹配的 Google 广告位，缺失时跳过该类型，不回退到测试单元。
 - **启动与开屏广告** 系统启动图静态显示休息的狐狸，Flutter 接续狐狸轻动和蓝色加载条。开启减少动态效果时显示静态提示。无会话时直接进入登录页，登录或恢复会话后只在启动页尝试一次开屏。免费账户须满足 UMP、SDK、开屏广告位及其独立展示间隔（`adType=1`）。工作区就绪后，准备阶段最多等待 4 秒，通过后广告加载另限 4 秒。超时、未填充、收到分享或退到后台时放弃尚未展示的开屏。已展示时等广告关闭再承接分享。回到前台或进入首页后不补弹。设备日志分类 `AppOpen` 记录展示或跳过原因。
 - **插页广告** 免费账户转存到 My drive 成功、主动点开视频、视频实际播放后返回文件夹时，共用同一条展示间隔。Stow 读取 `getV2.data.adList` 里 `adType=3` 的 `displayInterval`，单位为分钟。正整数按后台值执行，未下发、无效或为零时默认 0 分钟。按当前环境和账户记录 SDK 实际曝光时间，曝光后预加载一条备用插页。未到间隔、广告未就绪或当前页面不适合展示时直接继续操作，不排队补弹。转存后自动开播不重复判断，暂停恢复和循环不触发。设备日志筛选 `Interstitial` 可核对广告位来源、间隔、预加载、触发和曝光。
 - **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。静态稿展示查价中的状态。
@@ -51,20 +53,20 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 ## 上传和分享
 
-以下接口均相对 Ecloud 前缀。S3 对象请求使用独立客户端，不转发 Ecloud 凭证，不跟随重定向。
+以下业务接口相对 `/app-api/stow`。预签名、会话确认和建档（`s3/*` 与 `net-disk/createFile`）走上传主机，目录查询、分享及撤销走业务主机。S3 对象请求使用独立客户端，原样使用预签名地址，不转发业务凭证，不跟随重定向。
 
 | 步骤 | 接口和处理 |
 | --- | --- |
 | 检查文件 | `GET s3/multipart/init/presign/get` 提交原文件名、流式计算的 MD5 和字节数。拒绝空文件。新上传仅在 `data.InstantUpload` 为布尔值 `true` 时复用会话和对象键直接建档。为 `false` 时即使只有一片也走完整流程，缺失或类型错误时停止。 |
 | 初始化及分片 | 常规上传向 `initUrl` 发起二进制类型的 POST，从 XML 读取 S3 的 `UploadId`。`GET s3/multipart/part/presign/get` 使用 `fileKey`、`uploadId` 和 `partCount`。逐片 PUT，校验编号并收集 ETag。 |
 | 合并与确认 | `GET s3/multipart/complete` 只签发地址。按分片编号升序 POST XML，检查合并结果，再登录调用 `POST s3/tvm/complete`。仅当响应对象键与上传对象匹配才继续。 |
-| 建档 | `POST net-disk/createFile` 发送 `parentId`、Ecloud 的 `sessionId`、`url` 对象键、`fileName` 和 `coverFile: false`。保留完整精度的 `ecloudId`，核对目录和字节数后刷新库存。成功后可在 Transfers 打开目录或发起分享。 |
+| 建档 | `POST net-disk/createFile` 发送 `parentId`、上传会话 `sessionId`、`url` 对象键、`fileName` 和 `coverFile: false`。保留完整精度的 `ecloudId`，核对目录和字节数后刷新库存。成功后可在 Transfers 打开目录或发起分享。 |
 | 创建分享 | `POST resource/share` 提交按选择顺序去重的 `ecloudIds` 和 `packageName`。选择同一父目录下 1 至 100 项。首选项决定频道名称。检查已知子树的锁定、64 层和 5000 节点限制，服务端负责最终权限与树校验。只接受服务端返回的完整 HTTPS 链接。 |
 | 历史与撤销 | **Files → Shared by me** 以 `GET advertisement/page` 分页，识别 `type=6` 且 `sourceType=5` 的分享频道。按启用状态和过期时间显示。可多选停止分享，逐条用广告 `id` 请求 `DELETE advertisement/delete`，仅在返回 true 后清除对应记录。原文件保留。 |
 
 各上传入口成功入队后打开 Transfers，按当前任务、排队、需要处理和已完成分组。计算摘要和传输分片时可以继续管理云盘。建档前重新核对目标目录、权益与剩余容量，建档与目录核对期间串行处理写入。传完字节后仍显示确认阶段，完成核对后才提供分享。
 
-Transfers 的新完成记录显示 Instant upload 或实际上传的分片数，旧记录缺少该信息时不推断。Debug 日志可筛选 `StowUpload`，核对初始化结果、分片、合并、会话确认及建档。抓包时同时关注 Ecloud 和预签名 URL 的存储域名。分片合并后若确认失败，重试复用原会话。
+Transfers 的新完成记录显示 Instant upload 或实际上传的分片数，旧记录缺少该信息时不推断。Debug 日志可筛选 `StowUpload`，核对初始化结果、分片、合并、会话确认及建档。抓包时同时关注上传主机和预签名 URL 的存储域名。分片合并后若确认失败，重试复用原会话。
 
 通过云盘访问检查后，预览可复用同一账户、同一节点的离线副本或已完成上传的本机原件。分享页也会用匹配的照片生成缩略图。清空已完成任务会移除依赖这些记录的关联，保留本机原件。分享成功后可展开所选清单、查看和复制链接或使用系统分享面板。历史接口只列短码时，优先使用当前账户保存的真实地址。若发行配置提供 `shareUrl`，按文档去除首尾空白后直接拼接短码。两者都缺失时仅支持复制短码和打开频道，不推断域名。
 
@@ -72,7 +74,7 @@ Transfers 的新完成记录显示 Instant upload 或实际上传的分片数，
 
 Transfers 为前台串行队列。中断任务等待手动重试，分片中断重新申请预签名。合并后保存会话检查点，建档已返回节点 ID 时只重查目录。取消会停止本机任务。文档未提供远端分片清理接口。若最后一次请求结果不明，先核对 My drive 或 Shared by me。
 
-免费上传仍优先读取 `quotaConfig` 中的 `uploadBytesPerSecond`、`uploadMaxBytes`、`activeLinkLimit`。缺省沿用沙盒的 37,500 B/s、单文件 100,000,000 字节和 3 条有效分享。新版文档未确认这三个字段及正式值。普通下载沿用 300 kb/s。
+免费上传仍优先读取 `quotaConfig` 中的 `uploadBytesPerSecond`、`uploadMaxBytes`、`activeLinkLimit`。缺省沿用 37,500 B/s、单文件 100,000,000 字节和 3 条有效分享。新版文档未确认这三个字段及正式值。普通下载沿用 300 kb/s。
 
 ## 代码和原生能力
 
@@ -81,7 +83,8 @@ Transfers 为前台串行队列。中断任务等待手动重试，分片中断�
 - [外链入口](ios/Runner/SceneDelegate.swift) 支持 `stow://open?link=<短码>`，未配置 Universal Links。冷启动、热启动和前台再次唤起均优先打开本次 Scheme，已在同一分享页时原地刷新。需要登录时保留待打开的分享。仅在没有有效分享 Scheme 时使用本次登录返回的 `shortLink` 或 `shortlink`。普通回前台不重放已展示的链接。
 - [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
-- [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。广告依赖同意状态、账户权益与匹配的测试广告位。政策地址尚空，应用内提供沙盒说明，官网入口隐藏。
+- [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。
+- Account 提供[官网](https://www.stow.lol)、[隐私政策](https://www.stow.lol/privacy-policy/index.html)和[用户协议](https://www.stow.lol/terms-of-service/index.html)。登录页和订阅页共用同一组协议地址。
 - [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。针对本机 27.2 SDK 编写新区域读取逻辑，运行时从 iOS 27.1 开始使用，早期系统沿用普通安全区。
 
 ## 测试用例
