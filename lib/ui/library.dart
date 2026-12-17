@@ -168,7 +168,12 @@ Future<void> lockedFile(BuildContext c, Desk d, Entry file) async {
   }
 }
 
-void openItem(BuildContext context, Entry file, List<Entry> pool) {
+void openItem(
+  BuildContext context,
+  Entry file,
+  List<Entry> pool, {
+  bool fromFolder = false,
+}) {
   if (file.folder && file.node != null) {
     final d = watch(context);
     if (d.storage.available != null && d.isLocked(file)) {
@@ -178,7 +183,7 @@ void openItem(BuildContext context, Entry file, List<Entry> pool) {
     go(context, Browser(parent: file.node, title: file.name));
     return;
   }
-  preview(context, file, pool);
+  preview(context, file, pool, fromFolder: fromFolder);
 }
 
 Widget fileLine(

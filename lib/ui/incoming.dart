@@ -241,7 +241,13 @@ class _IncomingState extends State<Incoming> {
     }
     try {
       d.granted(e);
-      preview(context, e, files, onMissing: open);
+      preview(
+        context,
+        e,
+        files,
+        onMissing: open,
+        fromFolder: root?.folder == true,
+      );
     } on Issue catch (error) {
       if (error == Issue.locked) {
         await lockedFile(context, d, e);
@@ -373,7 +379,7 @@ class _IncomingState extends State<Incoming> {
           if (choice == 'retry') continue;
           if (choice != 'save') return;
         }
-        await d.commit(offer, (key) {
+        final saved = await d.commit(offer, (key) {
           if (mounted)
             setState(
               () => excluded.addAll(
@@ -381,9 +387,26 @@ class _IncomingState extends State<Incoming> {
               ),
             );
         });
-        if (intended != null && visible) {
+        if (saved && visible) {
+          final owner = app(context);
+          await owner.interstitial(
+            d,
+            ModalRoute.of(context),
+            _InterstitialTrigger.saved,
+          );
+        }
+        if (!d.active) return;
+        d.message('Saved to My drive');
+        if (intended != null && visible && app(context).pending == null) {
           d.granted(intended);
-          preview(context, intended, files, onMissing: open);
+          preview(
+            context,
+            intended,
+            files,
+            onMissing: open,
+            fromFolder: root?.folder == true,
+            openedAfterSave: saved,
+          );
         }
         return;
       }

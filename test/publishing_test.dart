@@ -517,8 +517,7 @@ void driveContract() {
       final saved = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'save') return null;
-        if (call.method == 'refresh' || call.method == 'queueAd')
-          return desk.profile;
+        if (call.method == 'refresh') return desk.profile;
         final args = mapOf(call.arguments);
         switch (args['route']) {
           case 'resource/tree/page':
@@ -553,10 +552,12 @@ void driveContract() {
       final quote = await desk.plan([b, b], 0);
       expect(quote.total, 7);
       expect(quote.fits, true);
-      await desk.commit(quote, saved.add);
+      expect(await desk.commit(quote, saved.add), isTrue);
       expect(saved, ['b']);
       expect(desk.granted(b).node, 2);
       expect(desk.storage.available, 0);
+      // A repeated, already-reconciled selection is not another ad trigger.
+      expect(await desk.commit(quote, saved.add), isFalse);
     },
   );
 }

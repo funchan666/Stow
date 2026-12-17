@@ -6,6 +6,8 @@ Future<void> preview(
   List<Entry> list, {
   ValueChanged<Entry>? onMissing,
   bool fromBatch = false,
+  bool fromFolder = false,
+  bool openedAfterSave = false,
   int? startAt,
 }) async {
   final files = list.where((e) => !e.folder).toList();
@@ -27,14 +29,28 @@ Future<void> preview(
     }
   }
   FocusScope.of(context).unfocus();
-  final blocked = await Navigator.push<Entry>(
-    context,
-    route<Entry>(
-      Preview(files, index, fromBatch: fromBatch, startAt: startAt),
-      'preview',
-      full: true,
+  final source = ModalRoute.of(context);
+  final owner = app(context);
+  var playedVideo = false;
+  final page = route<Entry>(
+    Preview(
+      files,
+      index,
+      fromBatch: fromBatch,
+      startAt: startAt,
+      openedAfterSave: openedAfterSave,
+      onVideoPlayback: (played) => playedVideo = played,
     ),
+    'preview',
+    full: true,
   );
+  final blocked = await Navigator.push<Entry>(context, page);
+  if (blocked == null && fromFolder && playedVideo) {
+    // Let the player leave the screen before presenting over its source folder.
+    await page.completed;
+    await owner.interstitial(desk, source, _InterstitialTrigger.folderReturn);
+    return;
+  }
   if (blocked == null || !context.mounted || !desk.active) return;
   if (desk.isLocked(blocked)) {
     await lockedFile(context, desk, blocked);
@@ -47,12 +63,16 @@ class Preview extends StatefulWidget {
   const Preview(
     this.files,
     this.initial, {
+    required this.onVideoPlayback,
+    required this.openedAfterSave,
     this.fromBatch = false,
     this.startAt,
     super.key,
   });
   final List<Entry> files;
   final int initial;
+  final ValueChanged<bool> onVideoPlayback;
+  final bool openedAfterSave;
   final int? startAt;
   final bool fromBatch;
   @override
@@ -75,7 +95,6 @@ class _PreviewState extends State<Preview> {
       hintFits = false,
       playing = false,
       controls = true,
-      played = false,
       editing = false;
   final invited = <String>{};
   String get lessonKey => item.video ? 'videoTutorial' : 'tutorial';
@@ -100,10 +119,7 @@ class _PreviewState extends State<Preview> {
           playing = true;
           invite();
           scheduleHide();
-          if (!played && item.video && d.online) {
-            played = true;
-            d.run(() => d.account('queueAd'));
-          }
+          if (item.video) widget.onVideoPlayback(true);
         case 'paused':
           setState(() {
             playing = false;
@@ -114,7 +130,7 @@ class _PreviewState extends State<Preview> {
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) prepare();
+      if (mounted) prepare(openedByTap: !widget.openedAfterSave);
     });
   }
 
@@ -169,9 +185,10 @@ class _PreviewState extends State<Preview> {
     );
   }
 
-  Future<void> prepare() async {
+  Future<void> prepare({bool openedByTap = false}) async {
     final ticket = ++generation;
     final original = item;
+    widget.onVideoPlayback(false);
     tag = DateTime.now().microsecondsSinceEpoch.toString();
     bool current() => mounted && ticket == generation && d.active;
     setState(() {
@@ -183,6 +200,16 @@ class _PreviewState extends State<Preview> {
       controls = true;
     });
     try {
+      // Check on the initial tap, before any file requests. A later fill must
+      // not interrupt playback, a swipe, or an automatic open after a save.
+      if (openedByTap && original.video) {
+        await app(context).interstitial(
+          d,
+          ModalRoute.of(context),
+          _InterstitialTrigger.videoPlay,
+        );
+        if (!current()) return;
+      }
       Entry file = original;
       if (original.local == null) {
         await d.reload();
@@ -234,7 +261,6 @@ class _PreviewState extends State<Preview> {
       index += direction;
       pull = 0;
       teaching = false;
-      played = false;
     });
     prepare();
   }

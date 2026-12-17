@@ -2,6 +2,27 @@ import XCTest
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+    func testInterstitialIntervalUsesOnlyImpressionsForThisAccountAndFormat() throws {
+        let suite = "Stow.interstitial.tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let frequency = AdFrequency(accountKey:"first", defaults:defaults)
+        let now = Date(timeIntervalSince1970:1_700_000_000)
+        frequency.record(1, at:now)
+        XCTAssertTrue(frequency.allows(3, minutes:2, now:now))
+        frequency.record(3, at:now)
+        let restored = AdFrequency(accountKey:"first", defaults:defaults)
+        for minutes: Int64? in [nil, 0, 2] {
+            XCTAssertFalse(restored.allows(3, minutes:minutes, now:now.addingTimeInterval(119)))
+            XCTAssertTrue(restored.allows(3, minutes:minutes, now:now.addingTimeInterval(120)))
+        }
+        XCTAssertFalse(restored.allows(3, minutes:5, now:now.addingTimeInterval(299)))
+        XCTAssertTrue(restored.allows(3, minutes:5, now:now.addingTimeInterval(300)))
+        XCTAssertTrue(restored.allows(5, minutes:2, now:now))
+        let other = AdFrequency(accountKey:"second", defaults:defaults)
+        XCTAssertTrue(other.allows(3, minutes:2, now:now))
+    }
+
     func testRatingRequestsRespectFirstUseVersionAndCooldown() throws {
         let suite = "Stow.ratings.tests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))

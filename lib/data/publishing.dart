@@ -49,7 +49,7 @@ extension IncomingFiles on Desk {
     );
   }
 
-  Future<void> commit(
+  Future<bool> commit(
     Quote quote,
     void Function(String) saved,
   ) => write(() async {
@@ -60,6 +60,7 @@ extension IncomingFiles on Desk {
       'pendingSaves': {...pending, key: tracking.toList()},
     });
     final remaining = List<Entry>.of(quote.items);
+    var submitted = false;
     Future<void> reconcile() async {
       final confirmed = <Entry>[];
       remaining.removeWhere((item) {
@@ -90,6 +91,7 @@ extension IncomingFiles on Desk {
       tracking.addAll(links);
       await remember();
       try {
+        submitted = true;
         final raw = await api.post('resource/bind/batch', {
           'externalLinks': links,
           'parentId': target,
@@ -129,8 +131,8 @@ extension IncomingFiles on Desk {
       invalidate();
     }
     await reload();
-    await account('queueAd');
-    message('Saved to My drive');
+    // A fully reconciled selection can already be in My drive.
+    return submitted;
   });
 }
 

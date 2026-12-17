@@ -45,6 +45,8 @@ _AppState app(BuildContext context) =>
 final mediaEvents = StreamController<Json>.broadcast();
 final layoutInfo = ValueNotifier<Json>({});
 
+enum _InterstitialTrigger { saved, videoPlay, folderReturn }
+
 class _AppState extends State<StowApp> with WidgetsBindingObserver {
   Json info = {};
   Desk? desk;
@@ -332,6 +334,35 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> interstitial(
+    Desk d,
+    ModalRoute<dynamic>? source,
+    _InterstitialTrigger trigger,
+  ) async {
+    if (!mounted ||
+        desk != d ||
+        !d.active ||
+        !d.online ||
+        d.member != false ||
+        d.picking ||
+        pending != null ||
+        deleting != null ||
+        d.profile['plusBusy'] == true ||
+        d.profile['adBusy'] == true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        source == null ||
+        !source.isCurrent ||
+        navigation.currentState?.userGestureInProgress != false) {
+      return;
+    }
+    _ratingTimer?.cancel();
+    try {
+      await d.api.call('interstitial', {'trigger': trigger.name});
+    } catch (_) {
+      // Ad delivery is optional. Never turn a save or playback into an error.
+    }
+  }
+
   // A brief quiet period on the result screen. Never queue a request for later.
   void scheduleRating(BuildContext source, Desk d) {
     final page = ModalRoute.of(source);
@@ -351,7 +382,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         toast == null &&
         deleting == null &&
         prompting == null &&
-        d.profile['pendingAd'] != true &&
         d.profile['adBusy'] != true &&
         d.profile['plusBusy'] != true;
     if (!eligible()) return;
@@ -411,21 +441,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         if (plus && canContinue()) {
           await nav.push(route(const PlusPage(), 'plus'));
         }
-      }
-      if (canContinue() && d.profile['pendingAd'] == true) {
-        final choice =
-            await menu(nav.overlay!.context, 'Choose how to continue', [
-              const Choice(
-                'plus',
-                'View Plus plans',
-                'Plus',
-                detail: _plusSummary,
-              ),
-              const Choice('ad', 'Continue with an ad', 'Back'),
-            ]);
-        if (choice == null || !canContinue()) return;
-        if (choice == 'plus') await nav.push(route(const PlusPage(), 'plus'));
-        if (canContinue()) await d.account('ad');
       }
     } catch (e) {
       d.report(e);

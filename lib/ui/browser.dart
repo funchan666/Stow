@@ -452,7 +452,9 @@ class _BrowserState extends State<Browser> {
                 actions: !selecting,
                 toggle: selecting ? toggle : null,
                 selected: (e) => selected.contains(e.id),
-                open: selecting ? toggle : null,
+                open: selecting
+                    ? toggle
+                    : (e) => openItem(context, e, list, fromFolder: true),
                 headers: [
                   if (!selecting && d.transfers.pending > 0)
                     group([transferLine(c, d)]),

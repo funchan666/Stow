@@ -23,7 +23,8 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     private var player: AVPlayer?
     private var loopback: Loopback?
     private var timeObserver: Any?
-    private var timer: Timer?
+    private var playbackObservation: NSKeyValueObservation?
+    private var itemObservation: NSKeyValueObservation?
     private var document: URL?
     private var lastStatus = ""
     private var fileID = ""
@@ -103,7 +104,14 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
                 Task { @MainActor in self?.remember() }
             }
             NotificationCenter.default.addObserver(self,selector:#selector(ended),name:.AVPlayerItemDidPlayToEndTime,object:av.currentItem)
-            timer = Timer.scheduledTimer(withTimeInterval:0.35,repeats:true) { [weak self] _ in
+            // Report real playback even when a short clip ends between timer ticks.
+            playbackObservation = av.observe(\.timeControlStatus, options:[.new]) { [weak self] _, change in
+                let started = change.newValue == .playing
+                Task { @MainActor in
+                    if started { self?.event("playing") } else { self?.observe() }
+                }
+            }
+            itemObservation = av.currentItem?.observe(\.status, options:[.initial, .new]) { [weak self] _, _ in
                 Task { @MainActor in self?.observe() }
             }
             av.play()
@@ -136,7 +144,7 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     }
     private func observe() {
         guard let player else { return }
-        if player.currentItem?.status == .failed { event("failed"); timer?.invalidate() }
+        if player.currentItem?.status == .failed { event("failed") }
         else if player.timeControlStatus == .playing { event("playing") }
         else if player.currentItem?.status == .readyToPlay { event("paused") }
     }
@@ -152,7 +160,8 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     deinit {
         MainActor.assumeIsolated {
             remember()
-            timer?.invalidate()
+            playbackObservation?.invalidate()
+            itemObservation?.invalidate()
             if let timeObserver { player?.removeTimeObserver(timeObserver) }
             player?.pause()
             loopback?.stop()

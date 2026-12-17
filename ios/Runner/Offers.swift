@@ -6,8 +6,28 @@ enum InterstitialTrigger: String {
     case saved, videoPlay, folderReturn
 }
 
+// A single last impression per account and format, independent of the trigger.
+struct AdFrequency {
+    let accountKey: String
+    var defaults: UserDefaults = .standard
+
+    private func key(_ type: Int) -> String { accountKey + ".lastAd.\(type)" }
+
+    func allows(_ type: Int, minutes: Int64?, now: Date = Date()) -> Bool {
+        guard type != 5, let last = defaults.object(forKey:key(type)) as? Double else { return true }
+        let configured = minutes ?? 0
+        let interval = type == 3 && configured <= 0 ? 2 : configured
+        return now.timeIntervalSince1970 - last >= Double(interval) * 60
+    }
+
+    func record(_ type: Int, at date: Date) {
+        defaults.set(date.timeIntervalSince1970, forKey:key(type))
+    }
+}
+
 @MainActor final class Offers: NSObject, FullScreenContentDelegate {
     private weak var desk: Session?
+    private let frequency: AdFrequency
     weak var account: SignIn?
     private var ad: AnyObject?
     private var slot = 0
@@ -26,8 +46,12 @@ enum InterstitialTrigger: String {
     private var preload: Task<Void,Never>?
     private var retryAfter = Date.distantPast
 
-    init(_ desk: Session) { self.desk = desk; super.init() }
-    private func placement(_ type: Int) -> (id: String, interval: Double)? {
+    init(_ desk: Session) {
+        self.desk = desk
+        frequency = AdFrequency(accountKey:desk.key)
+        super.init()
+    }
+    private func placement(_ type: Int) -> (id: String, minutes: Int64?)? {
         guard let desk, desk.online, desk.member == false,
               let app = Bundle.main.object(forInfoDictionaryKey:"GADApplicationIdentifier") as? String,
               let publisher = app.components(separatedBy:"~").first,
@@ -37,20 +61,16 @@ enum InterstitialTrigger: String {
                   let unit = placement["config"] as? Map, str(unit["appId"]) == app,
                   let id = str(unit["adUnitId"]), id.hasPrefix(publisher+"/"),
                   id.range(of:"^ca-app-pub-[0-9]+/[0-9]+$",options:.regularExpression) != nil else { continue }
-            let minutes = number(placement["displayInterval"]) ?? 0
-            let interval = type == 3 && minutes == 0 ? 2 : minutes
-            return (id, Double(interval) * 60)
+            return (id, number(placement["displayInterval"]))
         }
         return nil
     }
-    private func eligible(_ type: Int) -> (id: String, interval: Double)? {
+    private func eligible(_ type: Int) -> (id: String, minutes: Int64?)? {
         guard ready, !changingPrivacy, consentChecked, ConsentInformation.shared.canRequestAds else { return nil }
         return placement(type)
     }
     private func available(_ type: Int) -> String? {
-        guard let desk, let slot = eligible(type) else { return nil }
-        let previous = UserDefaults.standard.double(forKey:desk.key+".lastAd.\(type)")
-        if type != 5 && Date().timeIntervalSince1970-previous < slot.interval { return nil }
+        guard let slot = eligible(type), frequency.allows(type, minutes:slot.minutes) else { return nil }
         return slot.id
     }
     var canReward: Bool {
@@ -126,6 +146,11 @@ enum InterstitialTrigger: String {
               account?.window?.windowScene?.activationState == .foregroundActive else { return }
         // Cooldown applies to impressions, not to loading the next ad.
         preload = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            guard self?.eligible(3)?.id == id else {
+                self?.preload = nil
+                return
+            }
             let item = try? await InterstitialAd.load(with:id,request:Request())
             guard let self, !Task.isCancelled else { return }
             self.preload = nil
@@ -216,7 +241,7 @@ enum InterstitialTrigger: String {
     func adDidRecordImpression(_ ad: FullScreenPresentingAd) {
         guard let desk, desk.online, (ad as AnyObject) === self.ad else { return }
         let now = Date()
-        UserDefaults.standard.set(now.timeIntervalSince1970,forKey:desk.key+".lastAd.\(slot)")
+        frequency.record(slot, at:now)
         var info: Map = ["format":slot == 1 ? "App open" : slot == 3 ? "Interstitial" : "Rewarded",
                          "date":ISO8601DateFormatter().string(from:now)]
         info["responseID"] = responseID
