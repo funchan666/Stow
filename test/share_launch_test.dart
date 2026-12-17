@@ -23,6 +23,7 @@ void main() {
   final requests = <String>[];
   final searches = <String>[];
   final histories = <List<String>>[];
+  final drafts = <Map<String, String>>[];
   Future<Object?> Function(String)? searchReply;
   final confirmations = <int>[];
   final drive = <Map<String, Object>>[];
@@ -72,6 +73,7 @@ void main() {
     requests.clear();
     searches.clear();
     histories.clear();
+    drafts.clear();
     searchReply = null;
     confirmations.clear();
     detail = null;
@@ -92,6 +94,9 @@ void main() {
           };
         case 'workspace':
           return workspace;
+        case 'composeSupportEmail':
+          drafts.add(Map<String, String>.from(args));
+          return false;
         case 'save':
           final history = args['record']?['searches'];
           if (history != null) histories.add(List<String>.from(history));
@@ -323,6 +328,38 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('Saving a report hides the share before the user chooses email', (tester) async {
+    await start(tester);
+    detail = (_) async => {
+      'name': 'Notes.txt',
+      'landingPage': 'notes',
+      'isFolder': false,
+      'fileSize': 30,
+    };
+    await open(tester, 1, 'notes');
+    await tester.tap(find.byWidgetPredicate(
+      (w) => w is Press && w.label == 'Share safety options',
+    ));
+    await tester.pumpAndSettle();
+    for (final label in ['Report and hide', 'Spam or scam', 'Save report and hide']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Report saved'), findsOneWidget);
+    expect(find.text('Shares hidden'), findsOneWidget);
+    expect(drafts, isEmpty);
+    await tester.ensureVisible(find.text('Email report…'));
+    await tester.tap(find.text('Email report…'));
+    await tester.pumpAndSettle();
+    expect(drafts.single.keys, unorderedEquals(['address', 'report']));
+    expect(drafts.single['address'], 'LingTippens27@outlook.com');
+    expect(drafts.single['report'], contains('Share ID: notes'));
+    expect(find.textContaining('Could not open an email app.'), findsOneWidget);
+    expect(find.text('Copy email address'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('A hidden search hit never opens an unrelated share', (tester) async {
     await start(tester);
@@ -967,6 +1004,8 @@ void main() {
     expect(find.text('Ad privacy options'), findsOneWidget);
     expect(find.text('Playback speed'), findsOneWidget);
     expect(find.text('Repeat current file'), findsOneWidget);
+    expect(find.text('Contact support'), findsOneWidget);
+    expect(find.text('LingTippens27@outlook.com'), findsOneWidget);
     expect(find.text('Terms of Use'), findsOneWidget);
     expect(find.text('Privacy Policy'), findsOneWidget);
     await tester.ensureVisible(find.text('Delete account'));

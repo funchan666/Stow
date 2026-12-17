@@ -143,6 +143,7 @@ struct RatingHistory {
             var fields = [URLQueryItem(name:"subject",value:report == nil ? "Stow support" : "Stow share report")]
             if let report { fields.append(URLQueryItem(name:"body",value:report)) }
             draft.queryItems = fields
+            draft.percentEncodedQuery = draft.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             guard let url = draft.url else { return false }
             return await UIApplication.shared.open(url)
         case "restore":

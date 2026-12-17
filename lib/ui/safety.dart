@@ -352,15 +352,17 @@ class HiddenShares extends StatelessWidget {
     final report = item.reportText;
     final action = await panel<String>(
       c,
-      justSaved ? 'Share hidden · Report saved' : reason == null ? 'Blocked share' : 'Local report',
+      justSaved ? 'Report saved' : reason == null ? 'Blocked share' : 'Local report',
       (ctx) => stackOf([
         Text(item.name, style: heading),
         Text(stamp(item.date), style: small),
         if (reason != null && report != null) ...[
           Text(reason, style: strong),
+          if (justSaved)
+            Text('Share hidden on this device. Sending is optional.', style: small),
           Text(
             'The report includes the name, reason, date and share ID. '
-            'The ID may give access to the share. You decide whether to send it.',
+            'The ID may give access to the share. Review the draft before sending.',
             style: small,
           ),
           _SupportEmail(report: report),

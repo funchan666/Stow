@@ -61,8 +61,8 @@ void main() {
     final copy = Entry(id: 'cloud:42', node: 42, name: share.name, source: 'save');
     var changes = 0;
     desk.addListener(() => changes++);
-    await desk.safety.hide(share, reason: 'Spam or scam');
-    await desk.safety.hide(alias);
+    final saved = await desk.safety.hide(share, reason: 'Spam or scam');
+    expect(await desk.safety.hide(alias), isNull);
     expect(changes, 1);
     expect(desk.safety.visible([share, alias, device, copy]), [device, copy]);
     final reopened = _LibraryDesk();
@@ -73,6 +73,11 @@ void main() {
     expect(reopened.safety.hidesCode('save'), isTrue);
     final report = reopened.safety.items.single;
     expect(report.reason, 'Spam or scam');
+    expect(report.reportText, saved?.reportText);
+    expect(report.reportText, contains('Name: sample.png'));
+    expect(report.reportText, contains('Reason: Spam or scam'));
+    expect(report.reportText, endsWith('Share ID: hit'));
+    expect(report.reportText, isNot(contains('save')));
     await reopened.safety.restoreItem(report);
     expect(reopened.safety.hides(alias), isFalse);
     expect(reopened.saved['hiddenShares'], isEmpty);
@@ -86,6 +91,7 @@ void main() {
     desk.rejectWrite = false;
     await desk.safety.hide(share);
     expect(desk.safety.items.single.reason, isNull);
+    expect(desk.safety.items.single.reportText, isNull);
   });
 
   test('Unreadable blocks pause incoming content without losing files', () async {
