@@ -101,11 +101,18 @@ enum Vault {
         guard result == errSecSuccess else { throw Issue("Could not save the account securely.") }
     }
     static func get<T: Decodable>(_ key: String, sync: Bool = false) -> T? {
+        try? read(key,sync:sync)
+    }
+    static func read<T: Decodable>(_ key: String, sync: Bool = false) throws -> T? {
         var q = query(key, sync: sync)
         q[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else {
+            throw Issue("Can’t access your saved sign-in. Unlock your device and try again.")
+        }
+        return try JSONDecoder().decode(T.self, from:data)
     }
     @discardableResult static func clear(_ key: String) -> Bool {
         let result = SecItemDelete(query(key, sync: false) as CFDictionary)

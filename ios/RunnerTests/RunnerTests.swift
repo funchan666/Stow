@@ -180,6 +180,59 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 
+    @MainActor func testGoogleRestorationRetriesOnceAndBindsTheOriginalAccount() async throws {
+        let saved = try XCTUnwrap(GoogleAuthorization(token:"before",subject:"first"))
+        let fresh = try XCTUnwrap(GoogleAuthorization(token:"after",subject:"first"))
+        var calls = 0
+        let result = try await GoogleAuthorization.restore(matching:saved.subjectHash,retryDelay:.zero) {
+            calls += 1
+            if calls == 1 { throw NSError(domain:"com.google.GIDSignIn",code:-4) }
+            return fresh
+        }
+        XCTAssertEqual(calls,2)
+        XCTAssertEqual(result.token,"after")
+        do {
+            _ = try await GoogleAuthorization.restore(matching:saved.subjectHash,retryDelay:.zero) {
+                GoogleAuthorization(token:"after",subject:"second")
+            }
+            XCTFail("A different Google account must not reach the login endpoint")
+        } catch let issue as Issue {
+            XCTAssertTrue(issue.denied)
+        }
+    }
+
+    @MainActor func testGoogleRestorationDistinguishesMissingExpiredAndTransientCredentials() async {
+        let sdk = "com.google.GIDSignIn"
+        let cases: [(NSError, Int, Bool)] = [
+            (NSError(domain:sdk,code:-4),2,true), // No authorization in Keychain
+            (NSError(domain:sdk,code:-2),2,false), // Keychain unavailable
+            (NSError(domain:sdk,code:-11),1,true), // Expired refresh token
+            (NSError(domain:"org.openid.appauth.oauth_token",code:-10),1,true),
+            (NSError(domain:NSURLErrorDomain,code:NSURLErrorNotConnectedToInternet),1,false),
+            (NSError(domain:"other",code:-4),1,false)
+        ]
+        for (failure, expectedCalls, denied) in cases {
+            var calls = 0
+            do {
+                _ = try await GoogleAuthorization.restore(matching:nil,retryDelay:.zero) {
+                    calls += 1
+                    throw failure
+                }
+                XCTFail("An unverified Google account must not sign in")
+            } catch {
+                XCTAssertEqual((error as? Issue)?.denied ?? false,denied)
+            }
+            XCTAssertEqual(calls,expectedCalls)
+        }
+    }
+
+    func testPreviousGoogleCredentialsRemainReadable() throws {
+        let old = Data(#"{"user":"42","token":"prior","provider":"google"}"#.utf8)
+        let saved = try JSONDecoder().decode(Credential.self,from:old)
+        XCTAssertEqual(saved.user,"42")
+        XCTAssertNil(saved.googleSubjectHash)
+    }
+
     @MainActor func testSignInSeparatesHTTPAndServiceErrorsWithoutEchoingTheResponse() throws {
         let gateway = Gateway()
         defer { gateway.close() }

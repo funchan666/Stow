@@ -74,6 +74,7 @@ struct GoogleAuthorization {
     @MainActor static func restore(matching expected: String?, retryDelay: Duration = .milliseconds(750),
                                    lookup: () async throws -> GoogleAuthorization?) async throws -> GoogleAuthorization {
         let reauthorize = Issue("Sign in again with Google.",denied:true)
+        var missing = false
         for pass in 0...1 {
             if pass == 1 { try await Task.sleep(for:retryDelay) }
             do {
@@ -83,7 +84,8 @@ struct GoogleAuthorization {
             } catch let error as GIDSignInError {
                 switch error.code {
                 case .hasNoAuthInKeychain:
-                    if pass == 1 { throw reauthorize }
+                    if missing { throw reauthorize }
+                    missing = true
                 case .keychain:
                     if pass == 1 { throw error }
                 case .refreshTokenExpired, .mismatchWithCurrentUser:
@@ -234,7 +236,7 @@ struct GoogleAuthorization {
             return
         }
     }
-    private func run(restoring: Bool = false, _ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
+    private func run(restoring: Bool = false, _ task: @MainActor () async throws -> (Credential,Map)?) async {
         guard !busy else { return }
         busy = true
         notice = nil
@@ -242,7 +244,7 @@ struct GoogleAuthorization {
         attempt = key
         defer { if key == attempt { busy = false; boot = false } }
         do {
-            let (account, response) = try await task()
+            guard let (account, response) = try await task() else { return }
             guard key == attempt else { return }
             try Vault.save(account,as:"session")
             UserDefaults.standard.removeObject(forKey:pendingClearKey)
@@ -310,21 +312,36 @@ struct GoogleAuthorization {
         }
     }
     private func exchangeGoogle(_ authorization: GoogleAuthorization, expected: String? = nil) async throws -> (Credential,Map) {
-        var (credential, response) = try await exchange("google",fields:["idToken":authorization.token],expected:expected)
+        let (account, response) = try await exchange("google",fields:["idToken":authorization.token],expected:expected)
+        var credential = account
         credential.googleSubjectHash = authorization.subjectHash
         return (credential,response)
     }
-    func restore() async {
-        guard desk == nil, !busy else { return }
+    private func savedCredential() async throws -> Credential? {
+        let key = attempt
+        try await waitForForeground(key)
         if UserDefaults.standard.bool(forKey:pendingClearKey) {
             clearCredential()
-            boot = false
-            return
+            return nil
         }
-        guard let old: Credential = Vault.get("session") else { boot = false; return }
+        do {
+            return try Vault.read("session")
+        } catch is Issue {
+            // A locked Keychain is distinct from a missing entry or an unreadable record.
+            try await Task.sleep(for:.milliseconds(750))
+            try await waitForForeground(key)
+            return try Vault.read("session")
+        }
+    }
+    func restore() async {
+        guard desk == nil, !busy else { return }
         boot = true
         canRestore = true
         await run(restoring:true) { [self] in
+            guard let old = try await savedCredential() else {
+                canRestore = false
+                return nil
+            }
             if old.provider == "google" {
                 let authorization = try await verifyGoogle(old)
                 return try await exchangeGoogle(authorization,expected:old.user)
