@@ -877,6 +877,20 @@ class Band extends StatefulWidget {
 
 class _BandState extends State<Band> {
   EdgeInsets pad = EdgeInsets.zero;
+  Animation<double>? _cover;
+
+  void _resumeMeasure(AnimationStatus status) {
+    if (status != AnimationStatus.dismissed) return;
+    _cover?.removeStatusListener(_resumeMeasure);
+    setState(() => _cover = null);
+  }
+
+  @override
+  void dispose() {
+    _cover?.removeStatusListener(_resumeMeasure);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -886,11 +900,18 @@ class _BandState extends State<Band> {
       builder: (c, info, _) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !identical(info, layoutInfo.value)) return;
+          final cover = route is PageRoute ? route.secondaryAnimation : null;
+          if (cover != null && !cover.isDismissed) {
+            if (_cover != cover) {
+              _cover?.removeStatusListener(_resumeMeasure);
+              _cover = cover..addStatusListener(_resumeMeasure);
+            }
+            return;
+          }
           final box = context.findRenderObject();
-          if (box is! RenderBox || !box.hasSize) return;
-          final page = route is PageRoute
-              ? route.subtreeContext?.findRenderObject()
-              : null;
+          if (box is! RenderBox || !box.attached || !box.hasSize) return;
+          final page = Scaffold.maybeOf(context)?.context.findRenderObject();
+          if (route is PageRoute && (page == null || !page.attached)) return;
           final frame =
               box.localToGlobal(Offset.zero, ancestor: page) & box.size;
           final band = Rect.fromLTRB(
