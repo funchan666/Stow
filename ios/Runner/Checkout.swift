@@ -158,6 +158,11 @@ private struct OrderLedger {
     func match(product: String, token: UUID?, transaction: String?, original: String?,
                signedDate: Date? = nil) throws -> ReceiptBinding? {
         var rows = try all()
+        if token == nil || rows.contains(where: { $0.uuid == token }),
+           let local = ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
+                                              transaction: transaction, original: original, signedDate: signedDate) {
+            return local
+        }
         if let token, !rows.contains(where: { $0.uuid == token }), let legacy = try saved(token: token) {
             guard legacy.owner == owner else { return nil }
             rows.append(legacy)
@@ -172,6 +177,24 @@ private struct OrderLedger {
         }
         return ReceiptBinding.resolve(rows, owner: owner, product: product, token: token,
                                       transaction: transaction, original: original, signedDate: signedDate)
+    }
+
+    func incomplete(product: String, token: UUID?) throws -> ReceiptBinding? {
+        guard let token else { return nil }
+        let order = try all().first(where: { $0.uuid == token }) ?? saved(token: token)
+        guard let order, order.owner == owner, order.product == product, order.sandbox,
+              order.transaction == nil else { return nil }
+        return order
+    }
+
+    func canDiscardReplay(_ tx: Transaction, started: Date, token: UUID?) throws -> Bool {
+        guard tx.environment == .sandbox, tx.appBundleID == "im.seex.lobo",
+              tx.purchaseDate < started, let expiry = tx.expirationDate, expiry < started else { return false }
+        if let token, try saved(token: token) != nil { return false }
+        let original = String(tx.originalID)
+        return try !all().contains {
+            $0.uuid == token || $0.knows(String(tx.id)) || $0.original == original || $0.switchFrom == original
+        }
     }
 
     func owns(_ tx: Transaction) throws -> Bool {
@@ -448,6 +471,13 @@ private struct OrderLedger {
         }
     }
 
+    private func storeUnchanged(_ request: UUID) async -> Bool {
+        let id = await Storefront.current?.id
+        guard request == catalog else { return false }
+        guard let storeID, let id else { return true }
+        return storeID == id
+    }
+
     func buy(_ plan: Plan) async {
         guard let desk, desk.online, !busy, !loading, let item = products[plan.id],
               let group = item.subscription?.subscriptionGroupID else { return }
@@ -475,9 +505,10 @@ private struct OrderLedger {
                 await prices()
                 throw Issue("Your price changed. Review the new price first.")
             }
-            await desk.updateProfile(requireRelease: true)
+            guard await desk.updateProfile(requireRelease: true) else {
+                throw Issue("Refresh your account before purchasing.")
+            }
             try desk.api.check()
-            guard desk.member != nil, !desk.remote.isEmpty else { throw Issue("Refresh your account before purchasing.") }
             if let stop = desk.remote["NB01"], !(stop is NSNull) {
                 guard let n = stop as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID(), !n.boolValue else {
                     throw Issue("New subscriptions are paused. You can still restore purchases.")
@@ -486,11 +517,13 @@ private struct OrderLedger {
             let active = try await subscription(item)
             if let previous, active?.original != previous { throw Issue("Your subscription changed. Check prices again.") }
             current[group] = active
-            guard plan.canSubscribe(held: held, next: next) else { return }
+            guard plan.canSubscribe(held: held, next: next) else {
+                throw Issue("This plan is already active or scheduled.")
+            }
             if let active, !active.owned { throw Issue(unlinked) }
             _ = try ledger.all()
             if await handleExisting(plan.id) { return }
-            guard let storeID, storeID == (await Storefront.current?.id), request == catalog else {
+            guard await storeUnchanged(request) else {
                 throw Issue("Your store changed. Check prices again.")
             }
             try desk.api.check()
@@ -508,7 +541,7 @@ private struct OrderLedger {
                 try await reportUnsubmitted(order)
                 return
             }
-            guard storeID == (await Storefront.current?.id), request == catalog else {
+            guard await storeUnchanged(request) else {
                 try await reportUnsubmitted(order)
                 throw Issue("Your store changed. Check prices again.")
             }
@@ -578,7 +611,7 @@ private struct OrderLedger {
                 try desk.api.check()
                 guard case .verified(let tx) = entry, tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
                       tx.ownershipType == .purchased, tx.revocationDate == nil, !tx.isUpgraded,
-                      let token = tx.appAccountToken, let legacy = try Vault.read("order." + token.uuidString) as ReceiptBinding?,
+                      let token = tx.appAccountToken, let legacy: ReceiptBinding = try Vault.read("order." + token.uuidString),
                       legacy.owner == desk.key, legacy.sandbox, legacy.matches(productID: tx.productID, token: token),
                       !queue.transactions.contains(where: { $0.transactionIdentifier == String(tx.id) }) else { continue }
                 let id = String(tx.id)
@@ -593,12 +626,14 @@ private struct OrderLedger {
     private func confirm(_ order: inout ReceiptBinding, id: String, original: String) async throws {
         guard let desk, desk.online, order.owner == desk.key, !id.isEmpty else { throw Issue.invalid }
         let flag = desk.key + ".tx." + id
-        if order.confirmed?.contains(id) == true || UserDefaults.standard.bool(forKey: flag) { return }
+        if order.confirmed?.contains(id) == true { return }
         order.transaction = order.transaction ?? id
         order.original = order.original ?? original
-        try ledger.save(order)
-        try await send(order, transaction: id, status: "purchased")
-        try desk.api.check()
+        if !UserDefaults.standard.bool(forKey: flag) {
+            try ledger.save(order)
+            try await send(order, transaction: id, status: "purchased")
+            try desk.api.check()
+        }
         order.confirmed = (order.confirmed ?? []).union([id])
         order.failure = nil
         try ledger.save(order)
@@ -671,7 +706,9 @@ private struct OrderLedger {
         let identifier = restored ?? tx.transactionIdentifier
         let paid = state != .failed
         do {
-            var link = try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
+            var link = paid
+                ? try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
+                : try ledger.incomplete(product: product, token: reference)
             var signed: Transaction?
             if paid, link == nil, let identifier {
                 signed = try await signedTransaction(identifier, product: product)
@@ -687,8 +724,8 @@ private struct OrderLedger {
             guard var order = link else {
                 if !paid && !foreground { finish(tx); return false }
                 let replay = startup || (tx.transactionDate.map { $0 <= started } == true)
-                if replay, pending == nil, !restoring, signed?.environment == .sandbox,
-                   Bundle.main.bundleIdentifier == "im.seex.lobo" {
+                if replay, pending == nil, !restoring, let signed,
+                   try ledger.canDiscardReplay(signed, started: started, token: reference ?? signed.appAccountToken) {
                     finish(tx)
                     return false
                 }
