@@ -199,6 +199,10 @@ enum CheckoutSource {
                 await self.deliver(tx, source:.purchase)
                 return
             }
+            guard let self, !Task.isCancelled, self.desk?.online == true,
+                  self.latestOrder == binding.uuid, self.status == nil,
+                  !self.held.contains(binding.product), !self.next.contains(binding.product) else { return }
+            self.status = "The App Store hasn’t confirmed this plan change yet."
         }
     }
     private func send(_ binding: ReceiptBinding,tx: Transaction?,status: String) async throws {
@@ -266,7 +270,9 @@ enum CheckoutSource {
             return false
         }
         guard binding.sandbox, binding.matches(productID:tx.productID, token:token) else {
-            report("The subscription doesn’t match this order. Check Manage subscriptions before buying again.")
+            if source == .restore || source == .entitlement {
+                report("This subscription doesn’t match its saved order.")
+            }
             return false
         }
         do {
