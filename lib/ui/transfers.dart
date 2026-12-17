@@ -258,6 +258,9 @@ class _TransfersState extends State<Transfers> {
     final done = job.state == 'complete';
     final running = job.state == 'running';
     final saved = job.output;
+    final openCopy = saved != null && done && !job.uploading
+        ? () => d.run(() => _openSaved(d, job, saved))
+        : null;
     final uploaded = d.inventory[job.ecloudId];
     final inFolder = done && job.uploading && d.online;
     final shareFile = inFolder && uploaded?.parent == job.target
@@ -301,8 +304,8 @@ class _TransfersState extends State<Transfers> {
             await d.run(() => d.transfers.retry(job));
           }
         })
-      else if (saved != null)
-        link('Open', () => d.run(() => _openSaved(d, job, saved)))
+      else if (openCopy != null)
+        link('Open', openCopy)
       else if (shareFile != null) ...[
         Press(
           () => go(context, Publisher(job.target, initial: shareFile)),
@@ -344,7 +347,11 @@ class _TransfersState extends State<Transfers> {
                   Thumb(shareFile ?? saved ?? job.item),
                   space,
                 ],
-                Expanded(child: info),
+                Expanded(
+                  child: openCopy == null
+                      ? info
+                      : Press(openCopy, info, label: 'Open ${job.item.name}'),
+                ),
                 if (!below && actions.isNotEmpty) ...[space, ...actions],
               ],
             ),
@@ -363,12 +370,15 @@ class _TransfersState extends State<Transfers> {
   }
 
   Future<void> _openSaved(Desk d, Transfer job, Entry saved) async {
-    if (!await d.localFile(saved).exists()) {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    final exists = await d.localFile(saved).exists();
+    if (!mounted || !d.active || ModalRoute.isCurrentOf(context) != true) return;
+    if (!exists) {
       if (!d.online) throw const Issue('Sign in to download this file again.');
       await d.transfers.retry(job);
       return;
     }
-    if (mounted && d.active) preview(context, saved, d.transfers.offline);
+    await preview(context, saved, d.transfers.offline);
   }
 
   void _viewFolder(Desk d, int id) {

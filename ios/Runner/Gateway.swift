@@ -11,6 +11,7 @@ enum Setup {
     }
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     static let host = value("API_HOST")
+    static let uploadHost = value("UPLOAD_HOST")
     static let package = value("BUSINESS_PACKAGE")
     static let tenant = value("TENANT")
     static let policyKeys = ["TERMS_URL","PRIVACY_URL","SITE_URL"]
@@ -162,10 +163,12 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
     func request(_ route: String, method: String, query: [String: String] = [:]) throws -> URLRequest {
         try check()
-        guard !Setup.host.isEmpty, !Setup.package.isEmpty, !route.isEmpty else { throw Issue("Check the service configuration.") }
+        let isUpload = route.hasPrefix("s3/") || route == "net-disk/createFile"
+        let host = isUpload ? Setup.uploadHost : Setup.host
+        guard !host.isEmpty, !Setup.package.isEmpty, !route.isEmpty else { throw Issue("Check the service configuration.") }
         var c = URLComponents()
         c.scheme = "https"
-        c.host = Setup.host
+        c.host = host
         c.path = route.hasPrefix("/") ? route : Setup.value("API_PREFIX") + "/" + route
         let fields = query.filter { $0.key != "input" }
         if !fields.isEmpty {

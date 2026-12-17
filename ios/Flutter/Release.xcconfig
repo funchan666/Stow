@@ -1,2 +1,2 @@
 #include "Generated.xcconfig"
-#include "../../Config/Sandbox.xcconfig"
+#include "../../Config/Production.xcconfig"

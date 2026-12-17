@@ -128,6 +128,19 @@ void main() {
     expect(desk.strings('searches'), List.generate(15, (i) => 'query ${15 - i}'));
   });
 
+  test('Offline media keeps its player when a cloud name has no extension', () {
+    for (final file in ['index.m3u8', 'document.mov', 'document.mp4']) {
+      final old = Entry.stored({
+        'id': 'offline:cloud:17',
+        'name': 'Renamed',
+        'local': 'Offline/00000000-0000-0000-0000-000000000001/$file',
+      });
+      expect(old.video, isTrue);
+      expect(Entry.stored(old.stored()).video, isTrue);
+    }
+    expect(Entry(id: 'cloud:1', name: 'Renamed').video, isFalse);
+  });
+
   test('Photos is free for imported videos and eligible offline copies', () {
     final local = Entry(id: 'v', name: 'v.mov', local: 'Local/v.mov');
     final offline = Entry(

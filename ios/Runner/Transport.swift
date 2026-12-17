@@ -1,4 +1,45 @@
 import Foundation
+import AVFoundation
+
+// Cloud names can be edited independently of the bytes in the download.
+// Use the same format check for new downloads and existing offline copies.
+enum OfflineVideo {
+    enum Format { case playlist, mp4, quickTime, other }
+
+    static func format(of url: URL) throws -> Format {
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount:64) ?? Data()
+        let text = String(decoding:header,as:UTF8.self)
+            .trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\u{FEFF}")))
+        if text.hasPrefix("#EXTM3U") { return .playlist }
+        guard header.count >= 12, header[4..<8].elementsEqual("ftyp".utf8) else { return .other }
+        let brand = String(decoding:header[8..<12],as:UTF8.self)
+        switch brand {
+        case "qt  ": return .quickTime
+        case "isom", "iso2", "iso4", "iso5", "iso6", "avc1", "mp41", "mp42", "M4V ": return .mp4
+        default: return .other
+        }
+    }
+
+    static func asset(_ url: URL, format: Format) -> AVURLAsset {
+        let mime: String
+        switch format {
+        case .mp4: mime = "video/mp4"
+        case .quickTime: mime = "video/quicktime"
+        default: return AVURLAsset(url:url)
+        }
+        return AVURLAsset(url:url, options:[AVURLAssetOverrideMIMETypeKey:mime])
+    }
+
+    static func check(_ url: URL, format: Format) async throws {
+        let asset = Self.asset(url, format:format)
+        let tracks = try await asset.loadTracks(withMediaType:.video)
+        guard !tracks.isEmpty, try await asset.load(.isPlayable) else {
+            throw Issue("This video cannot be played offline.")
+        }
+    }
+}
 
 actor StreamReader {
     private weak var desk: Session?
@@ -7,11 +48,6 @@ actor StreamReader {
     private let session = URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
     init(desk: Session,job: UUID) { self.desk = desk; self.job = job }
     deinit { session.invalidateAndCancel() }
-    static func isPlaylist(_ file: URL) throws -> Bool {
-        let handle = try FileHandle(forReadingFrom:file)
-        defer { try? handle.close() }
-        return try handle.read(upToCount:32).map { String(decoding:$0,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("#EXTM3U") } ?? false
-    }
     func fetch(_ url: URL,to dst: URL,part: Bool = false,small: Bool = false) async throws {
         guard url.scheme == "https", let desk else { throw Issue.invalid }
         let (stream,reply) = try await session.bytes(from:url)
@@ -50,14 +86,51 @@ actor StreamReader {
             desk.progress(jobID,count,(total ?? -1) > 0 ? total : nil)
         }
     }
-    func hls(_ source: URL,in dir: URL,depth: Int = 0) async throws {
+    func save(_ address: URL, in dir: URL, ext: String, video: Bool) async throws -> URL {
+        let temp = dir.appending(path:"source.dat")
+        try await fetch(address,to:temp)
+        try Task.checkCancellation()
+        let format = try OfflineVideo.format(of:temp)
+        if format == .playlist {
+            try await hls(address,in:dir,loaded:temp)
+            return dir.appending(path:"index.m3u8")
+        }
+        var suffix = ext
+        if video {
+            switch format {
+            case .quickTime: suffix = "mov"
+            case .mp4: suffix = "mp4"
+            default:
+                let supported = ["mp4","m4v","mov","ts","3gp","avi","mkv","webm","mpeg","mpg"]
+                let pathExtension = address.pathExtension.lowercased()
+                if supported.contains(pathExtension) { suffix = pathExtension }
+                if !supported.contains(suffix) { suffix = "mp4" }
+            }
+        }
+        let file = dir.appending(path:"document."+suffix)
+        try FileManager.default.moveItem(at:temp,to:file)
+        if video {
+            do { try await OfflineVideo.check(file,format:format) }
+            catch {
+                try Task.checkCancellation()
+                throw Issue("This video cannot be played offline. Refresh the source and try again.")
+            }
+        }
+        return file
+    }
+
+    private func hls(_ source: URL,in dir: URL,depth: Int = 0,loaded: URL? = nil) async throws {
         let unsupported = Issue("This stream is only available online.")
         guard depth < 3 else { throw unsupported }
-        let temp = dir.appending(path:"source.txt")
-        try await fetch(source,to:temp,part:true,small:true)
+        let temp = loaded ?? dir.appending(path:"source.txt")
+        if loaded == nil { try await fetch(source,to:temp,part:true,small:true) }
+        let size = try temp.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= 2_000_000 else { throw unsupported }
         let manifest = try String(contentsOf:temp,encoding:.utf8)
         try FileManager.default.removeItem(at:temp)
-        let lines = manifest.components(separatedBy:.newlines).map { $0.trimmingCharacters(in:.whitespaces) }
+        let lines = manifest.components(separatedBy:.newlines)
+            .map { $0.trimmingCharacters(in:.whitespaces.union(CharacterSet(charactersIn:"\u{FEFF}"))) }
+            .filter { !$0.isEmpty }
         guard lines.first == "#EXTM3U", !manifest.contains("URI="), !manifest.contains("#EXT-X-KEY"),
               !manifest.contains("#EXT-X-BYTERANGE") else { throw unsupported }
         func resolve(_ line: String) throws -> URL {
@@ -70,10 +143,20 @@ actor StreamReader {
         }
         guard lines.contains("#EXT-X-ENDLIST"), lines.contains(where:{ $0.hasPrefix("#EXTINF:") }) else { throw unsupported }
         var rewritten = [String](), index = 0
-        for line in lines where !line.isEmpty {
+        for line in lines {
             if line.hasPrefix("#") { rewritten.append(line); continue }
             let file = "seg\(index).ts"
-            try await fetch(resolve(line),to:dir.appending(path:file),part:true)
+            let segment = dir.appending(path:file)
+            try await fetch(resolve(line),to:segment,part:true)
+            // A CDN can return a successful HTTP response containing an error
+            // document instead of the transport stream the player expects.
+            let header = try FileHandle(forReadingFrom:segment)
+            defer { try? header.close() }
+            let prefix = try header.read(upToCount:64) ?? Data()
+            let text = String(decoding:prefix,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
+            if text.hasPrefix("<") || text.hasPrefix("{") || text.hasPrefix("#EXTM3U") {
+                throw Issue("A video segment was unavailable. Refresh the source and try again.")
+            }
             index += 1
             rewritten.append(file)
         }
@@ -94,30 +177,30 @@ extension Session {
             try fm.createDirectory(at:dir,withIntermediateDirectories:true)
             let raw = str(args["ext"]) ?? ""
             let ext = raw.range(of:"^[a-z0-9]{1,10}$",options:.regularExpression) == nil ? "bin" : raw
-            var output = dir.appending(path:"document."+ext)
             var success = false
             defer { if !success { try? fm.removeItem(at:dir) } }
-            let reader = StreamReader(desk:self,job:id)
-            var playlist = secure(args["file"]) == nil || address.pathExtension.lowercased() == "m3u8"
-            if !playlist {
-                do {
-                    try await reader.fetch(address,to:output)
-                    playlist = try StreamReader.isPlaylist(output)
-                } catch {
-                    guard secure(args["stream"]) != nil, !Task.isCancelled else { throw error }
-                    playlist = true
-                }
-            }
-            if playlist {
-                try? fm.removeItem(at:output)
-                output = dir.appending(path:"index.m3u8")
-                try await reader.hls(secure(args["stream"]) ?? address,in:dir)
+            let stream = secure(args["stream"])
+            let video = args["video"] as? Bool == true || stream != nil
+            var reader = StreamReader(desk:self,job:id)
+            let output: URL
+            do {
+                output = try await reader.save(address,in:dir,ext:ext,video:video)
+            } catch {
+                try api.check()
+                guard let stream, stream != address else { throw error }
+                // A 200 response can still be an error page or an unplayable original.
+                // Restart only this job's staging directory and byte count.
+                try fm.removeItem(at:dir)
+                try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+                reader = StreamReader(desk:self,job:id)
+                output = try await reader.save(stream,in:dir,ext:ext,video:true)
             }
             try api.check()
             let count = await reader.received
             guard count > 0 else { throw Issue.invalid }
             success = true
-            return ["local":directory+"/"+output.lastPathComponent,"size":count]
+            return ["local":directory+"/"+output.lastPathComponent,"size":count,
+                    "video":video || output.pathExtension == "m3u8"]
         }
         download = task
         downloadID = id

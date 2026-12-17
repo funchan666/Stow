@@ -4,6 +4,29 @@ import PhotosUI
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+    func testOfflineVideoMatchesFileContentsEvenWithIncorrectSuffix() throws {
+        let file = URL.temporaryDirectory.appending(path:UUID().uuidString + ".bin")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try Data("\u{FEFF}#EXTM3U\r\n#EXT-X-ENDLIST".utf8).write(to:file)
+        XCTAssertEqual(try OfflineVideo.format(of:file), .playlist)
+        let header = Data([0,0,0,24]) + Data("ftyp".utf8)
+        try (header + Data("isom".utf8)).write(to:file)
+        XCTAssertEqual(try OfflineVideo.format(of:file), .mp4)
+        try (header + Data("qt  ".utf8)).write(to:file)
+        XCTAssertEqual(try OfflineVideo.format(of:file), .quickTime)
+        try Data("error".utf8).write(to:file)
+        XCTAssertEqual(try OfflineVideo.format(of:file), .other)
+    }
+
+    func testLocalPlaybackByteRequests() {
+        XCTAssertEqual(Loopback.byteRange(" bytes=0-1",count:100), 0..<2)
+        XCTAssertEqual(Loopback.byteRange("bytes=25-",count:100), 25..<100)
+        XCTAssertEqual(Loopback.byteRange("bytes=-12",count:100), 88..<100)
+        XCTAssertEqual(Loopback.byteRange("bytes=22-500",count:100), 22..<100)
+        XCTAssertNil(Loopback.byteRange("bytes=100-",count:100))
+        XCTAssertNil(Loopback.byteRange("bytes=1-0",count:100))
+    }
+
     func testInterstitialIntervalUsesOnlyImpressionsForThisAccountAndFormat() throws {
         let suite = "Stow.interstitial.tests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))

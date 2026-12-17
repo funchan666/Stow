@@ -21,6 +21,9 @@ void main() {
   };
 
   final requests = <String>[];
+  final searches = <String>[];
+  final histories = <List<String>>[];
+  Future<Object?> Function(String)? searchReply;
   final confirmations = <int>[];
   final drive = <Map<String, Object>>[];
   final interstitials = <String>[];
@@ -63,6 +66,9 @@ void main() {
     localFiles.clear();
     createdFolders.clear();
     requests.clear();
+    searches.clear();
+    histories.clear();
+    searchReply = null;
     confirmations.clear();
     detail = null;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -78,6 +84,10 @@ void main() {
           };
         case 'workspace':
           return workspace;
+        case 'save':
+          final history = args['record']?['searches'];
+          if (history != null) histories.add(List<String>.from(history));
+          return null;
         case 'local':
           return localFiles;
         case 'pick':
@@ -104,6 +114,11 @@ void main() {
         case 'consent':
           return session;
         case 'request':
+          if (args['route'] == 'search-check') {
+            final query = args['query']['query'] as String;
+            searches.add(query);
+            return searchReply?.call(query);
+          }
           if (args['route'] == 'resource/folder') {
             final body = Map<String, Object>.from(args['body']);
             createdFolders.add(body);
@@ -172,6 +187,70 @@ void main() {
     'landingPage': 'clip',
     'fileSize': 100,
   };
+
+  testWidgets('A submitted link opens the same share as a scheme and can be replayed from history', (tester) async {
+    await start(tester);
+    const raw = '  https://share.invalid/other?x=1+2&y=%2F#top  ';
+    searchReply = (_) async => {
+      'hasMore': false,
+      'list': [
+        {'name': 'Search hit', 'shortLink': 'clip', 'landingPage': 'other'},
+      ],
+    };
+    detail = (_) async => clip;
+    await tester.tap(find.text('Search files'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), raw);
+    await tester.pumpAndSettle();
+    expect(histories, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(searches, [raw]);
+    expect(requests, ['clip']);
+    expect(find.byType(Incoming), findsOneWidget);
+    expect(find.text('Save to watch'), findsOneWidget);
+    expect(confirmations, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    Navigator.pop(tester.element(find.byType(Incoming)));
+    await tester.pumpAndSettle();
+    expect(histories.single, [raw]);
+    expect(find.text('Recent searches'), findsOneWidget);
+    await tester.tap(find.text(raw, findRichText: false).last);
+    await tester.pumpAndSettle();
+    expect(searches, [raw, raw]);
+    expect(requests, ['clip', 'clip']);
+    expect(histories, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('An empty result and a late response cannot open a stale share', (tester) async {
+    await start(tester);
+    final waiting = Completer<Object?>();
+    searchReply = (query) async => query == 'old'
+        ? await waiting.future
+        : {'hasMore': false, 'list': []};
+    await tester.tap(find.text('Search files'));
+    await tester.pumpAndSettle();
+    for (final value in ['old', 'missing']) {
+      await tester.enterText(find.byType(TextField), value);
+      await tester.pump();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+    }
+    waiting.complete({
+      'hasMore': false,
+      'list': [{'shortLink': 'old'}],
+    });
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(histories.last, ['missing', 'old']);
+    expect(find.text('No matching share'), findsOneWidget);
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(histories.last, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'single video prompts before preview, retries and allows exact-fit free save',

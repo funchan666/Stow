@@ -78,19 +78,29 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
         session = desk
         fileID = str(args["id"]) ?? ""
         let url: URL
+        var offlineAsset: AVURLAsset?
+        var play = args["play"] as? Bool == true
         if let local = args["local"] as? String {
             let file = try desk.localFile(local)
-            if local.hasPrefix("Offline/") && file.pathExtension == "m3u8" {
-                let server = try Loopback(manifest:file)
-                loopback = server
-                url = try await server.playURL()
+            if local.hasPrefix("Offline/") {
+                let format = try OfflineVideo.format(of:file)
+                if format == .playlist {
+                    let server = try Loopback(manifest:file)
+                    loopback = server
+                    url = try await server.playURL()
+                    play = true
+                } else {
+                    url = file
+                    if format == .mp4 || format == .quickTime { play = true }
+                    if play { offlineAsset = OfflineVideo.asset(file,format:format) }
+                }
             } else { url = file }
         } else if let address = secure(args["url"]), desk.online { url = address }
         else { throw Issue.invalid }
         try desk.api.check()
-        if args["play"] as? Bool == true {
+        if play {
             try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback)
-            let av = AVPlayer(url:url)
+            let av = offlineAsset.map { AVPlayer(playerItem:AVPlayerItem(asset:$0)) } ?? AVPlayer(url:url)
             bridge?.media = self
             player = av
             av.defaultRate = desk.record.speed
@@ -104,6 +114,7 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
                 Task { @MainActor in self?.remember() }
             }
             NotificationCenter.default.addObserver(self,selector:#selector(ended),name:.AVPlayerItemDidPlayToEndTime,object:av.currentItem)
+            NotificationCenter.default.addObserver(self,selector:#selector(playbackFailed),name:.AVPlayerItemFailedToPlayToEndTime,object:av.currentItem)
             // Report real playback even when a short clip ends between timer ticks.
             playbackObservation = av.observe(\.timeControlStatus, options:[.new]) { [weak self] _, change in
                 let started = change.newValue == .playing
@@ -144,7 +155,7 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
     }
     private func observe() {
         guard let player else { return }
-        if player.currentItem?.status == .failed { event("failed") }
+        if player.status == .failed || player.currentItem?.status == .failed { event("failed") }
         else if player.timeControlStatus == .playing { event("playing") }
         else if player.currentItem?.status == .readyToPlay { event("paused") }
     }
@@ -153,6 +164,7 @@ final class MediaFactory: NSObject, FlutterPlatformViewFactory {
               time.isFinite, time >= 0 else { return }
         session.record.progress[fileID] = time
     }
+    @objc private func playbackFailed() { event("failed") }
     @objc private func ended() {
         player?.seek(to:.zero)
         if session?.record.loop == true { player?.play() }

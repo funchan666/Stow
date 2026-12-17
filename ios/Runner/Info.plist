@@ -79,6 +79,8 @@
 	<dict>
 		<key>API_HOST</key>
 		<string>$(API_HOST)</string>
+		<key>UPLOAD_HOST</key>
+		<string>$(UPLOAD_HOST)</string>
 		<key>API_PREFIX</key>
 		<string>$(API_PREFIX)</string>
 		<key>TENANT</key>

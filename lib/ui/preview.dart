@@ -85,14 +85,20 @@ class Preview extends StatefulWidget {
 class _PreviewState extends State<Preview> {
   late Desk d;
   late int index = widget.initial;
-  Entry get item => widget.files[index];
-  bool get player => item.audio || item.video;
+  Entry get item {
+    final entry = widget.files[index];
+    if (!entry.offline) return entry;
+    return d.transfers.offline.where((file) => file.id == entry.id).firstOrNull ??
+        entry;
+  }
+  bool get player => item.audio || item.video || local?.video == true;
   bool get document => !player && !item.photo;
   bool get multiple => widget.files.length > 1;
   int generation = 0;
   String tag = '';
   Entry? local;
   String? remote, problem;
+  String? replacing;
   bool ready = false,
       teaching = false,
       hintFits = false,
@@ -114,7 +120,9 @@ class _PreviewState extends State<Preview> {
           lesson?.cancel();
           setState(() {
             teaching = false;
-            problem = 'This file could not be opened.';
+            problem = local?.offline == true
+                ? 'This offline copy could not be opened.'
+                : 'This file could not be opened.';
             controls = true;
             playing = false;
           });
@@ -218,7 +226,15 @@ class _PreviewState extends State<Preview> {
       }
       Entry file = original;
       if (original.local == null) {
-        await d.reload();
+        // An already verified download can play without a fresh network read.
+        // localCopy still checks the current account, node and lock status.
+        final cached = d.transfers.localCopy(original);
+        if (cached == null ||
+            !cached.offline ||
+            !await d.localFile(cached).exists()) {
+          if (!current()) return;
+          await d.reload();
+        }
         if (!current()) return;
         file = d.granted(original);
         final copy = d.transfers.localCopy(file);
@@ -228,15 +244,9 @@ class _PreviewState extends State<Preview> {
           if (!current()) return;
           file = await d.media(original);
           if (!current()) return;
-          if (file.video && !knownVideo) {
-            original.isMovie = true;
-            if (openedByTap) {
-              await checkPlay();
-              if (!current()) return;
-            }
-          }
+          if (file.video) original.isMovie = true;
           if (player) {
-            remote = file.stream ?? file.file;
+            remote = file.stream ?? file.file ?? file.previewFile;
           } else {
             file = await d.transfers.cached(file);
           }
@@ -249,6 +259,12 @@ class _PreviewState extends State<Preview> {
           throw const Issue('This file is no longer on your device.');
         if (!current()) return;
         local = file;
+        if (file.video) original.isMovie = true;
+      }
+      if (openedByTap && !knownVideo && original.video) {
+        await checkPlay();
+        if (!current()) return;
+        d.granted(original);
       }
       if (!current()) return;
       await d.mark([original], opened: true);
@@ -345,7 +361,38 @@ class _PreviewState extends State<Preview> {
     }
   }
 
+  Future<void> replaceDownload(Entry copy) async {
+    if (replacing != null) return;
+    final ticket = generation;
+    setState(() => replacing = copy.id);
+    try {
+      await d.transfers.replaceDownload(copy);
+      if (mounted && d.active && ticket == generation) await prepare();
+    } catch (e) {
+      d.report(e);
+    } finally {
+      if (mounted) setState(() => replacing = null);
+    }
+  }
+
   Widget stage() {
+    final copy = item.offline ? item : local;
+    if (problem != null && d.online && copy != null && copy.offline) {
+      return centered(
+        inset(
+          replacing == copy.id
+              ? busyText('Downloading again… See Transfers for progress.')
+              : stackOf([
+                  failed(problem!, prepare),
+                  primary(
+                    'Download again',
+                    replacing == null ? () => replaceDownload(copy) : null,
+                    secondary: true,
+                  ),
+                ]),
+        ),
+      );
+    }
     if (problem != null)
       return centered(
         problem == Issue.unsaved.message

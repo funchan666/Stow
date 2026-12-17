@@ -114,6 +114,7 @@ class Entry {
     this.size,
     this.date,
     this.file,
+    this.previewFile,
     this.stream,
     this.cover,
     this.coverHint,
@@ -131,7 +132,7 @@ class Entry {
   final String? flowId, source, virtual, mime, local, sort, token, coverHint;
   final Set<String> aliases;
   final DateTime? date;
-  String? file, stream, cover;
+  String? file, previewFile, stream, cover;
   int? size;
   String get starKey => token ?? id;
   bool get offline => local?.startsWith('Offline/') == true;
@@ -157,7 +158,8 @@ class Entry {
       (isMovie ||
           stream != null ||
           mime?.startsWith('video/') == true ||
-          _videoTypes.contains(ext));
+          _videoTypes.contains(ext) ||
+          (offline && _videoTypes.contains(local!.split('.').last.toLowerCase())));
   bool get audio =>
       !folder &&
       (mime?.startsWith('audio/') == true ||
@@ -244,12 +246,13 @@ class Entry {
         flag(row['isFolder']) ??
         flag(raw['isFolder']) ??
         (hit ? false : throw Issue.invalid);
+    final shareCode = hit
+        ? shortLinks.firstOrNull ?? landing ?? own ?? code(raw['externalLinks'])
+        : landing ?? shortLinks.firstOrNull;
     final source = cloud
         ? own
         : (fallback ??
-              (hit ? shortLinks.firstOrNull : null) ??
-              landing ??
-              shortLinks.firstOrNull ??
+              shareCode ??
               save ??
               own ??
               aliases.firstOrNull);
@@ -264,11 +267,12 @@ class Entry {
         text(extra['channelName']);
     if (node == 0 || key == null || (name == null && !hit)) throw Issue.invalid;
     if (!cloud && name == 'ROOT') name = text(raw['folderName']);
-    final addresses = [
+    final originals = [
       'originUrl',
       'fileUrl',
-      'previewUrl',
     ].map((k) => https(row[k])).whereType<String>();
+    final preview = https(row['previewUrl']);
+    final addresses = [...originals, ?preview];
     bool playlist(String s) =>
         Uri.parse(s).path.toLowerCase().endsWith('.m3u8');
     final kind = count(row['videoType']) ?? count(raw['videoType']);
@@ -302,7 +306,8 @@ class Entry {
       date: dateOf(row['createTime']),
       mime: (text(row['mimeType']) ?? text(raw['mimeType']))?.toLowerCase(),
       sort: text(extra['sortOrder']),
-      file: addresses.where((s) => !playlist(s)).firstOrNull,
+      file: originals.where((s) => !playlist(s)).firstOrNull,
+      previewFile: preview != null && !playlist(preview) ? preview : null,
       stream: https(row['m3u8Url']) ?? addresses.where(playlist).firstOrNull,
       isMovie: movie,
       personal:

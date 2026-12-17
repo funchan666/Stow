@@ -100,7 +100,7 @@ class TransferQueue {
   // Never infer a cloud file from the name or start a download for a tile.
   Map<String, Entry>? _localCopies;
 
-  Map<String, Entry> _copyIndex() {
+  Map<String, Entry> _copyIndex({bool includeOffline = true}) {
     final devices = {
       for (final e in desk.devices)
         if (e.token != null) e.token: e,
@@ -122,6 +122,7 @@ class TransferQueue {
         copies['cloud:$id'] = file;
       }
     }
+    if (!includeOffline) return copies;
     for (final copy in offline) {
       if (copy.offline && copy.id.startsWith('offline:cloud:')) {
         copies[copy.id.substring('offline:'.length)] = copy;
@@ -400,6 +401,16 @@ class TransferQueue {
   Future<Entry> cached(Entry item) async {
     final copy = offline.where((e) => e.id == 'offline:' + item.id).firstOrNull;
     if (copy != null && await desk.localFile(copy).exists()) return copy;
+    return _download(item);
+  }
+
+  Future<Entry> replaceDownload(Entry copy) async {
+    final node = await desk.offlineSource(copy);
+    if (copy.video) node.isMovie = true;
+    return _download(node);
+  }
+
+  Future<Entry> _download(Entry item) async {
     final job = await enqueue(item);
     if (job.pending) await (_waiters[job.id] ??= Completer<void>()).future;
     if (job.state != 'complete' || job.output == null)
@@ -431,14 +442,18 @@ class TransferQueue {
   // An uploaded node may have no media URL. Keep the offline copy independent
   // so removing either file never removes the other one.
   Future<Json?> _copyOriginal(Transfer job, Entry node) async {
-    if (node.file != null ||
-        node.stream != null ||
-        localCopy(node)?.device != true)
-      return null;
+    if (node.file != null || node.stream != null) return null;
+    Entry? sourceFile() {
+      final current = desk.granted(node);
+      final source = _copyIndex(includeOffline: false)[current.id];
+      if (source == null || !source.device || current.size == null) return null;
+      return source.size == current.size ? source : null;
+    }
+    if (sourceFile() == null) return null;
     await desk.reloadLocal();
     _check(job);
-    final original = localCopy(desk.granted(node));
-    if (original == null || !original.device) return null;
+    final original = sourceFile();
+    if (original == null || desk.localIssue != null) return null;
     final source = desk.localFile(original);
     final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(original.ext)
         ? original.ext
@@ -453,12 +468,11 @@ class TransferQueue {
       await source.copy(target.path);
       final size = await target.length();
       _check(job);
-      if (size != node.size ||
-          localCopy(desk.granted(node))?.token != original.token) {
+      if (size != node.size || sourceFile()?.token != original.token) {
         throw const Issue('The original file changed. Try again.');
       }
       saved = true;
-      return {'local': path, 'size': size};
+      return {'local': path, 'size': size, 'video': original.video};
     } on FileSystemException {
       throw const Issue(
         'Could not save the offline copy. Check device storage.',
@@ -473,6 +487,7 @@ class TransferQueue {
     final job = jobs.where((j) => j.state == 'queued').firstOrNull;
     if (job == null) return;
     current = job;
+    Entry? replaced;
     job
       ..state = 'running'
       ..phase = 'Preparing';
@@ -494,8 +509,10 @@ class TransferQueue {
           reply = mapOf(
             await desk.api.call('download', {
               'job': job.id,
-              'file': remote.file,
+              'file': remote.file ??
+                  (remote.stream == null ? remote.previewFile : null),
               'stream': remote.stream,
+              'video': remote.video || job.item.video,
               'ext': remote.ext.isEmpty && remote.video ? 'mp4' : remote.ext,
             }),
           );
@@ -506,13 +523,17 @@ class TransferQueue {
           id: 'offline:' + e.id,
           name: e.name,
           mime: e.mime,
-          isMovie: e.video,
+          isMovie: e.video || job.item.video || reply['video'] == true,
           cover: e.cover,
           local: requiredText(reply['local']),
           size: requiredCount(reply['size']),
           date: DateTime.now(),
         );
         job.output = result;
+        replaced = offline.where((e) => e.id == result.id).firstOrNull;
+        jobs.removeWhere(
+          (old) => old != job && !old.pending && old.output?.id == result.id,
+        );
         offline.removeWhere((e) => e.id == result.id);
         offline.insert(0, result);
       }
@@ -534,7 +555,20 @@ class TransferQueue {
       worker?.stop();
       worker = null;
       _waiters.remove(job.id)?.complete();
-      if (desk.active) await desk.run(persist);
+      if (desk.active) {
+        await desk.run(() async {
+          await persist();
+          // Keep the old copy until its replacement has been recorded.
+          final old = replaced, next = job.output;
+          if (job.state != 'complete' || old == null || !old.offline ||
+              next == null || !next.offline) return;
+          final file = desk.localFile(old);
+          if (file.parent.path != desk.localFile(next).parent.path &&
+              await file.exists()) {
+            await desk.api.call('remove', {'local': old.local});
+          }
+        });
+      }
       current = null;
       desk.changed();
       if (desk.active) unawaited(_pump());

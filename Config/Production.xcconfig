@@ -1,0 +1,29 @@
+// Production services. Signing and StoreKit still use the existing test identity.
+API_HOST = b1wyazh.stow.lol
+UPLOAD_HOST = up.stow.lol
+API_PREFIX = /app-api/stow
+TENANT = Stow
+BUSINESS_PACKAGE = io.velmori.stow
+PRODUCT_BUNDLE_IDENTIFIER = im.seex.lobo
+
+GOOGLE_CLIENT = 435157604767-pfjn1u9b73n4v2v9g2vhqi9ec662ksvv
+GOOGLE_IOS = $(GOOGLE_CLIENT).apps.googleusercontent.com
+GOOGLE_CALLBACK = com.googleusercontent.apps.$(GOOGLE_CLIENT)
+AD_APP = ca-app-pub-4423220037289714~1780059799
+
+SKU_FIRST = coins_1.99
+SKU_SECOND = conis_4.99
+ORDER_FIRST = 999
+ORDER_SECOND = 9999
+
+// Avoid a literal double slash, which starts an xcconfig comment.
+URL_SLASH = /
+SITE_URL = https:$(URL_SLASH)$(URL_SLASH)www.stow.lol
+TERMS_URL = $(SITE_URL)/terms-of-service/index.html
+PRIVACY_URL = $(SITE_URL)/privacy-policy/index.html
+
+// Free-plan defaults when quotaConfig omits a limit.
+UPLOAD_BYTES_PER_SECOND = 37500
+UPLOAD_MAX_BYTES = 100000000
+ACTIVE_LINKS = 3
+#include? "Production.local.xcconfig"

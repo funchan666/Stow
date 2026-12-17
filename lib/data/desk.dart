@@ -547,18 +547,20 @@ class Desk extends ChangeNotifier {
       e.video &&
       !e.local!.toLowerCase().endsWith('.m3u8');
 
+  Future<Entry> offlineSource(Entry copy) async {
+    if (!online || !copy.offline) throw Issue.refresh;
+    await account('refresh');
+    await reload();
+    final source = inventory.values
+        .where((file) => 'offline:' + file.id == copy.id)
+        .firstOrNull;
+    if (source == null) throw const Issue('The original is no longer in My drive.');
+    return granted(source);
+  }
+
   Future<void> saveToPhotos(Entry e) async {
     if (!canSaveToPhotos(e)) throw Issue.invalid;
-    if (e.offline) {
-      // Offline copies retain the access rules of their original drive node.
-      await account('refresh');
-      await reload();
-      final source = inventory.values
-          .where((file) => 'offline:' + file.id == e.id)
-          .firstOrNull;
-      if (source == null) throw Issue.refresh;
-      granted(source);
-    }
+    if (e.offline) await offlineSource(e);
     await api.call('photos', {'local': e.local});
     message('Saved to Photos');
   }
@@ -648,11 +650,12 @@ class Desk extends ChangeNotifier {
       if (extra != null && !extra.folder && extra.aliases.contains(key)) {
         if (extra.video) item.isMovie = true;
         item.file ??= extra.file;
+        item.previewFile ??= extra.previewFile;
         item.stream ??= extra.stream;
       }
     }
     granted(item);
-    if (item.file == null && item.stream == null) {
+    if (item.file == null && item.stream == null && item.previewFile == null) {
       throw downloading
           ? const Issue('No download link is available for this file yet.')
           : const Issue('This file has no preview available.');

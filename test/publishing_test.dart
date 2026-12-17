@@ -613,6 +613,108 @@ void driveContract() {
     });
   }
 
+  test('Download resolves a real original before using a preview URL', () async {
+    setUpDrive();
+    final video = Entry.read({
+      'id': 8,
+      'parentId': 0,
+      'name': 'Clip',
+      'fileSize': 3,
+      'isFolder': false,
+      'externalLinks': 'clip',
+      'previewUrl': 'https://storage.invalid/preview',
+      'm3u8Url': 'https://storage.invalid/stream',
+    }, cloud: true);
+    desk.inventory = {8: video};
+    desk.storage = Storage(desk.inventory, 12);
+    desk.verified = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.arguments['route'], 'land-page/info_by_links');
+      return {
+        'name': 'Clip',
+        'isFolder': false,
+        'landingPage': 'clip',
+        'originUrl': 'https://storage.invalid/original',
+      };
+    });
+    final result = await desk.media(video, downloading: true);
+    expect(result.file, 'https://storage.invalid/original');
+    expect(result.stream, 'https://storage.invalid/stream');
+  });
+
+  for (final valid in [true, false]) {
+    test('Only a successful retry replaces an offline video (success=$valid)', () async {
+      setUpDrive();
+      final root = await Directory.systemTemp.createTemp('stow-retry-');
+      addTearDown(() => root.delete(recursive: true));
+      desk.profile['root'] = root.path;
+      final old = Entry(
+        id: 'offline:cloud:8',
+        name: 'Renamed',
+        local: 'Offline/00000000-0000-0000-0000-000000000001/document.mp4',
+      );
+      desk.transfers.offline.add(old);
+      final previous = desk.localFile(old);
+      await previous.parent.create(recursive: true);
+      await previous.writeAsString('old');
+      var persistedNew = false;
+      final removed = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = mapOf(call.arguments);
+        switch (call.method) {
+          case 'refresh':
+            return desk.profile;
+          case 'request':
+            if (args['route'] == 'land-page/info_by_links_list') return [];
+            expect(args['route'], 'resource/tree/page');
+            return {
+              'total': 1,
+              'list': [
+                {
+                  'id': 8, 'parentId': 0, 'isFolder': false, 'fileSize': 3,
+                  'name': 'Renamed', 'fileUrl': 'https://storage.invalid/original',
+                },
+              ],
+            };
+          case 'save':
+            if (args['manifest'] != null) {
+              final entries = jsonDecode(args['manifest'])['offline'] as List;
+              persistedNew = entries.single['local'] != old.local;
+            }
+            return null;
+          case 'download':
+            expect(args['video'], isTrue);
+            if (!valid) throw const Issue('Unavailable');
+            return {'local': 'Offline/${args['job']}/document.mp4', 'size': 3};
+          case 'remove':
+            expect(persistedNew, isTrue);
+            removed.add(args['local'] as String);
+            return null;
+          default:
+            fail('Unexpected request: ${call.method}');
+        }
+      });
+      final finished = Completer<void>();
+      desk.addListener(() {
+        if (desk.transfers.current == null &&
+            desk.transfers.jobs.isNotEmpty &&
+            desk.transfers.pending == 0 &&
+            !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      final retry = desk.transfers.replaceDownload(old);
+      if (valid) {
+        expect((await retry).id, old.id);
+      } else {
+        await expectLater(retry, throwsA(isA<Issue>()));
+      }
+      await finished.future;
+      expect(removed, valid ? [old.local] : isEmpty);
+      expect(desk.transfers.offline.single.local == old.local, !valid);
+    });
+  }
+
   for (final replaced in [false, true]) {
     test(
       'Offline copy checks the uploaded original again (replaced=$replaced)',

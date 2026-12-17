@@ -1,5 +1,6 @@
-// Both configurations use the shared Ecloud test environment. Never distribute this identity.
+// Optional test environment. Runner uses Production.xcconfig by default.
 API_HOST = preapi.fun800.click
+UPLOAD_HOST = $(API_HOST)
 API_PREFIX = /app-api/ecloud
 TENANT = Stow
 PRODUCT_BUNDLE_IDENTIFIER = im.seex.lobo

@@ -10,6 +10,7 @@ final class Loopback: @unchecked Sendable {
     private let queue = DispatchQueue(label:"Stow.local.media")
     private var start: CheckedContinuation<URL,Error>?
     init(manifest: URL) throws {
+        guard manifest.lastPathComponent == "index.m3u8" else { throw Issue.invalid }
         directory = manifest.deletingLastPathComponent()
         let config = NWParameters.tcp
         config.requiredInterfaceType = .loopback
@@ -34,6 +35,12 @@ final class Loopback: @unchecked Sendable {
                 }
                 listener.newConnectionHandler = { [weak self] c in self?.receive(c) }
                 listener.start(queue:queue)
+                queue.asyncAfter(deadline:.now()+5) { [weak self] in
+                    guard let self, let pending = self.start else { return }
+                    self.start = nil
+                    self.listener.cancel()
+                    pending.resume(throwing:Issue("Couldn't start offline playback."))
+                }
             }
         }
     }
@@ -42,8 +49,9 @@ final class Loopback: @unchecked Sendable {
     private func receive(_ connection: NWConnection) {
         guard case let .hostPort(host,_) = connection.endpoint else { connection.cancel(); return }
         switch host {
-        case .ipv4(let address) where address == .loopback: break
-        case .ipv6(let address) where address == .loopback: break
+        case .ipv4(let address) where address.isLoopback: break
+        case .ipv6(let address) where address.isLoopback ||
+            (address.isIPv4Mapped && address.asIPv4?.isLoopback == true): break
         default: connection.cancel(); return
         }
         connection.start(queue:queue)
@@ -60,6 +68,21 @@ final class Loopback: @unchecked Sendable {
             else { c.cancel() }
         }
     }
+    static func byteRange(_ value: String, count: Int) -> Range<Int>? {
+        let parts = value.lowercased().split(separator:"=",maxSplits:1)
+        guard count > 0, parts.count == 2, parts[0].trimmingCharacters(in:.whitespaces) == "bytes" else { return nil }
+        let bounds = parts[1].trimmingCharacters(in:.whitespaces)
+            .split(separator:"-",omittingEmptySubsequences:false)
+        guard bounds.count == 2 else { return nil }
+        if bounds[0].isEmpty {
+            guard let suffix = Int(bounds[1]), suffix > 0 else { return nil }
+            return max(0,count-suffix)..<count
+        }
+        guard let start = Int(bounds[0]), start >= 0, start < count else { return nil }
+        if bounds[1].isEmpty { return start..<count }
+        guard let end = Int(bounds[1]), end >= start else { return nil }
+        return start..<(min(end,count-1)+1)
+    }
     private func respond(_ connection: NWConnection,_ request: String) {
         let fields = request.split(separator:" ",maxSplits:2)
         let prefix = "/\(key)/"
@@ -68,20 +91,21 @@ final class Loopback: @unchecked Sendable {
         let master = name == "index.m3u8"
         guard master || name.range(of:"^seg[0-9]+\\.ts$",options:.regularExpression) != nil,
               let data = try? Data(contentsOf:directory.appending(path:name),options:.mappedIfSafe), !data.isEmpty else { connection.cancel(); return }
-        var lower = 0, upper = data.count-1
+        var range = 0..<data.count
         var status = "200 OK", extra = ""
-        if let header = request.lowercased().components(separatedBy:"\r\n").first(where:{ $0.hasPrefix("range: bytes=") }) {
-            let bounds = header.dropFirst(13).split(separator:"-",omittingEmptySubsequences:false)
-            guard bounds.count == 2 else { connection.cancel(); return }
-            lower = Int(bounds[0]) ?? 0
-            upper = min(Int(bounds[1]) ?? upper,upper)
-            guard lower >= 0 && lower <= upper else { connection.cancel(); return }
+        if let header = request.components(separatedBy:"\r\n").first(where:{ $0.lowercased().hasPrefix("range:") }) {
+            guard let slice = Self.byteRange(String(header.dropFirst(6)),count:data.count) else {
+                let failure = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(data.count)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content:Data(failure.utf8),completion:.contentProcessed { _ in connection.cancel() })
+                return
+            }
+            range = slice
             status = "206 Partial Content"
-            extra = "Content-Range: bytes \(lower)-\(upper)/\(data.count)\r\n"
+            extra = "Content-Range: bytes \(range.lowerBound)-\(range.upperBound-1)/\(data.count)\r\n"
         }
         let type = master ? "application/vnd.apple.mpegurl" : "video/mp2t"
-        var answer = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nAccept-Ranges: bytes\r\n\(extra)Content-Length: \(upper-lower+1)\r\nConnection: close\r\n\r\n".utf8)
-        if fields[0] == "GET" { answer.append(data.subdata(in:lower..<(upper+1))) }
+        var answer = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nAccept-Ranges: bytes\r\n\(extra)Content-Length: \(range.count)\r\nConnection: close\r\n\r\n".utf8)
+        if fields[0] == "GET" { answer.append(data.subdata(in:range)) }
         connection.send(content:answer,completion:.contentProcessed { _ in connection.cancel() })
     }
 }
