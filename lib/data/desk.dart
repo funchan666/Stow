@@ -597,7 +597,7 @@ class Desk extends ChangeNotifier {
         (throw Issue.locked);
   }
 
-  Future<Entry> media(Entry entry) async {
+  Future<Entry> media(Entry entry, {bool downloading = false}) async {
     final item = granted(entry);
     final key = item.source;
     if (key != null &&
@@ -622,8 +622,11 @@ class Desk extends ChangeNotifier {
       }
     }
     granted(item);
-    if (item.file == null && item.stream == null)
-      throw const Issue('This file has no preview available.');
+    if (item.file == null && item.stream == null) {
+      throw downloading
+          ? const Issue('No download link is available for this file yet.')
+          : const Issue('This file has no preview available.');
+    }
     return item;
   }
 

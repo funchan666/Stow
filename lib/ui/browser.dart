@@ -484,6 +484,10 @@ class _BrowserState extends State<Browser> {
           : items;
       selected.removeWhere((id) => !entries.any((e) => e.id == id));
       await d.reload();
+      if (!mounted || id != request) return;
+      for (final file in entries) {
+        if (!file.folder) file.size ??= d.resolve(file).size;
+      }
     } catch (e) {
       if (mounted && id == request) {
         issue = showFirst == null

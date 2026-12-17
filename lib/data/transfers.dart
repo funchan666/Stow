@@ -428,6 +428,46 @@ class TransferQueue {
     if (t.cancelled) throw Issue.cancelled;
   }
 
+  // An uploaded node may have no media URL. Keep the offline copy independent
+  // so removing either file never removes the other one.
+  Future<Json?> _copyOriginal(Transfer job, Entry node) async {
+    if (node.file != null ||
+        node.stream != null ||
+        localCopy(node)?.device != true)
+      return null;
+    await desk.reloadLocal();
+    _check(job);
+    final original = localCopy(desk.granted(node));
+    if (original == null || !original.device) return null;
+    final source = desk.localFile(original);
+    final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(original.ext)
+        ? original.ext
+        : 'bin';
+    final path = 'Offline/${_uuid()}/document.$ext';
+    final target = File('${desk.profile['root']}/$path');
+    progress(job.id, 0, node.size, phase: 'Saving offline');
+    await target.parent.create(recursive: true);
+    var saved = false;
+    try {
+      _check(job);
+      await source.copy(target.path);
+      final size = await target.length();
+      _check(job);
+      if (size != node.size ||
+          localCopy(desk.granted(node))?.token != original.token) {
+        throw const Issue('The original file changed. Try again.');
+      }
+      saved = true;
+      return {'local': path, 'size': size};
+    } on FileSystemException {
+      throw const Issue(
+        'Could not save the offline copy. Check device storage.',
+      );
+    } finally {
+      if (!saved) await target.parent.delete(recursive: true);
+    }
+  }
+
   Future<void> _pump() async {
     if (current != null || !desk.active) return;
     final job = jobs.where((j) => j.state == 'queued').firstOrNull;
@@ -446,16 +486,20 @@ class TransferQueue {
       } else {
         await desk.reload();
         _check(job);
-        final e = await desk.media(job.item);
-        _check(job);
-        final reply = mapOf(
-          await desk.api.call('download', {
-            'job': job.id,
-            'file': e.file,
-            'stream': e.stream,
-            'ext': e.ext.isEmpty && e.video ? 'mp4' : e.ext,
-          }),
-        );
+        final e = desk.granted(job.item);
+        var reply = await _copyOriginal(job, e);
+        if (reply == null) {
+          final remote = await desk.media(e, downloading: true);
+          _check(job);
+          reply = mapOf(
+            await desk.api.call('download', {
+              'job': job.id,
+              'file': remote.file,
+              'stream': remote.stream,
+              'ext': remote.ext.isEmpty && remote.video ? 'mp4' : remote.ext,
+            }),
+          );
+        }
         _check(job);
         desk.granted(e);
         final result = Entry(

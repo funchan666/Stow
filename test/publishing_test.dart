@@ -613,6 +613,62 @@ void driveContract() {
     });
   }
 
+  for (final replaced in [false, true]) {
+    test(
+      'Offline copy checks the uploaded original again (replaced=$replaced)',
+      () async {
+        setUpDrive();
+        final root = await Directory.systemTemp.createTemp('stow-offline-');
+        addTearDown(() => root.delete(recursive: true));
+        desk.profile['root'] = root.path;
+        final original = Entry(
+          id: 'device:clip.mp4',
+          name: 'clip.mp4',
+          local: 'Local/clip.mp4',
+          size: 3,
+          token: 'original',
+        );
+        final source = desk.localFile(original);
+        await source.parent.create();
+        await source.writeAsString(replaced ? 'xyz' : 'abc');
+        desk.devices = [original];
+        desk.transfers.jobs.add(
+          Transfer(original, true, 0)
+            ..state = 'complete'
+            ..ecloudId = 8,
+        );
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'save') return null;
+          if (call.method == 'local') {
+            return [
+              {...original.stored(), if (replaced) 'token': 'replacement'},
+            ];
+          }
+          expect(call.method, 'request');
+          expect(call.arguments['route'], 'resource/tree/page');
+          return {
+            'total': 1,
+            'list': [
+              {'id': 8, 'parentId': 0, 'name': 'clip.mp4', 'isFolder': false},
+            ],
+          };
+        });
+        await desk.reload();
+        final result = desk.transfers.cached(desk.inventory[8]!);
+        if (replaced) {
+          await expectLater(result, throwsA(isA<Issue>()));
+          expect(desk.transfers.offline, isEmpty);
+        } else {
+          final copy = await result;
+          expect(copy.offline, isTrue);
+          expect(copy.size, 3);
+          await source.delete();
+          expect(await desk.localFile(copy).readAsString(), 'abc');
+        }
+      },
+    );
+  }
+
   test(
     'New personal folders use the actual parent and survive a stale read',
     () async {

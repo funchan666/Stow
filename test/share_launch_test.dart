@@ -297,6 +297,42 @@ void main() {
     expect(find.byType(Browser), findsOneWidget);
   }
 
+  testWidgets(
+    'Returning from Transfers keeps the folder download button in place',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(402, 874);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final previous = layoutInfo.value;
+      addTearDown(() => layoutInfo.value = previous);
+      await openDriveVideo(tester, downloadable: true);
+      final target = find.text('Download');
+      final initial = tester.getRect(target);
+      final c = tester.element(find.byType(Browser));
+      unawaited(go(c, const Transfers()));
+      await tester.pumpAndSettle();
+      Navigator.pop(tester.element(find.byType(Transfers)));
+      await tester.pump();
+      // The host may send the same window insets during a Cupertino pop.
+      layoutInfo.value = {
+        'width': 402.0,
+        'height': 874.0,
+        'left': 0.0,
+        'right': 0.0,
+        'regions': [],
+      };
+      await tester.pump(const Duration(milliseconds: 32));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(target), initial);
+      await tester.tapAt(initial.center);
+      await tester.pumpAndSettle();
+      expect(downloads, hasLength(1));
+      expect(interstitials, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('Download in My drive queues a local copy without a share code', (
     tester,
   ) async {

@@ -882,6 +882,7 @@ class _BandState extends State<Band> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
+    final route = ModalRoute.of(context);
     return ValueListenableBuilder(
       valueListenable: layoutInfo,
       builder: (c, info, _) {
@@ -889,7 +890,13 @@ class _BandState extends State<Band> {
           if (!mounted || !identical(info, layoutInfo.value)) return;
           final box = context.findRenderObject();
           if (box is! RenderBox || !box.hasSize) return;
-          final frame = box.localToGlobal(Offset.zero) & box.size;
+          // A Cupertino push shifts the previous page sideways. Its temporary
+          // translation must not become a permanent safe-area inset.
+          final page = route is PageRoute
+              ? route.subtreeContext?.findRenderObject()
+              : null;
+          final frame =
+              box.localToGlobal(Offset.zero, ancestor: page) & box.size;
           final band = Rect.fromLTRB(
             frame.left,
             frame.top + (widget.bottom ? pad.bottom : 0),
