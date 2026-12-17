@@ -51,8 +51,9 @@ extension IncomingFiles on Desk {
 
   Future<bool> commit(
     Quote quote,
-    void Function(String) saved,
-  ) => write(() async {
+    void Function(String) saved, {
+    Future<void> Function()? onConfirmed,
+  }) => write(() async {
     final target = quote.target, key = target.toString();
     final pending = fields(record['pendingSaves']);
     final tracking = Set<String>.from(pending[key] ?? []);
@@ -130,8 +131,12 @@ extension IncomingFiles on Desk {
       }
       invalidate();
     }
-    await reload();
-    // A fully reconciled selection can already be in My drive.
+    // Notify once after the entire selection is confirmed, before the final
+    // tree/cover refresh. An already-present selection has no new binding.
+    await Future.wait<void>([
+      if (submitted && onConfirmed != null) onConfirmed(),
+      reload(),
+    ]);
     return submitted;
   });
 }

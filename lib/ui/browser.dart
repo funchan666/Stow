@@ -164,9 +164,31 @@ Future<bool> queueUpload(
 }
 
 Future<List<Entry>> pickFiles(BuildContext c, Desk d, {int? target}) async {
+  if (d.picking) return const [];
+  final source = target == null
+      ? 'files'
+      : await menu(c, 'Upload videos', const [
+          Choice(
+            'photos',
+            'Videos from Photos',
+            'PaperMovie',
+            detail: 'Select one or more videos from your library.',
+          ),
+          Choice(
+            'videoFiles',
+            'Videos from Files',
+            'FolderMark',
+            detail: 'Browse iCloud Drive or this device.',
+          ),
+        ]);
+  if (source == null ||
+      !c.mounted ||
+      !d.active ||
+      ModalRoute.isCurrentOf(c) != true)
+    return const [];
   List<Entry> items = const [];
   final added = await queueUpload(c, d, () async {
-    items = await d.pick(target: target);
+    items = await d.pick(target: target, source: source);
     return items.isNotEmpty;
   });
   if (added &&
@@ -188,6 +210,37 @@ Future<bool> uploadFiles(BuildContext c, Desk d, List<Entry> files) async {
   });
 }
 
+String downloadLabel(Desk d, Entry file) {
+  if (d.transfers.localCopy(file)?.offline == true) return 'Offline files';
+  if (d.transfers.jobs.any(
+    (job) => job.pending && !job.uploading && job.item.id == file.id,
+  )) {
+    return 'Transfers';
+  }
+  return 'Download';
+}
+
+Future<void> downloadFile(BuildContext c, Desk d, Entry file) =>
+    d.run(() async {
+      bool current() =>
+          c.mounted && d.active && ModalRoute.isCurrentOf(c) == true;
+      if (!current()) return;
+      // The queue verifies the node again before fetching any bytes.
+      if (!d.verified || d.storage.available == null) await d.reload();
+      if (!current()) return;
+      if (d.storage.available != null && d.isLocked(file)) {
+        await lockedFile(c, d, file);
+        return;
+      }
+      final node = d.granted(file);
+      final copy = d.transfers.localCopy(node);
+      final offline =
+          copy != null && copy.offline && await d.localFile(copy).exists();
+      if (!current()) return;
+      if (!offline) await d.transfers.enqueue(node);
+      if (current()) await go(c, Transfers(showOffline: offline));
+    });
+
 Future<void> itemMenu(BuildContext context, Desk d, Entry e) async {
   final star = d.isStar(e);
   final action = await menu(
@@ -200,7 +253,7 @@ Future<void> itemMenu(BuildContext context, Desk d, Entry e) async {
         star ? 'StarActive' : 'StarTab',
       ),
       if (e.node != null) ...[
-        if (!e.folder) const Choice('offline', 'Save offline', 'DeviceMark'),
+        if (!e.folder) Choice('offline', downloadLabel(d, e), 'Transfer'),
         const Choice('share', 'Share', 'Links'),
         const Choice('rename', 'Rename', 'Edit'),
         const Choice('move', 'Move to folder', 'FolderMark'),
@@ -238,14 +291,7 @@ Future<void> itemMenu(BuildContext context, Desk d, Entry e) async {
         if (folder != null && folder != e.parent)
           await d.change('move', item: e, parent: folder);
       case 'offline':
-        await d.reload();
-        if (!context.mounted) return;
-        if (d.storage.available != null && d.isLocked(e)) {
-          await lockedFile(context, d, e);
-          return;
-        }
-        await d.transfers.enqueue(e);
-        if (context.mounted) await go(context, const Transfers());
+        await downloadFile(context, d, e);
       case 'share':
         if (d.storage.available != null && d.isLocked(e)) {
           await lockedFile(context, d, e);
@@ -450,6 +496,7 @@ class _BrowserState extends State<Browser> {
                 flat: selecting,
                 refresh: load,
                 actions: !selecting,
+                downloads: !local && !selecting,
                 toggle: selecting ? toggle : null,
                 selected: (e) => selected.contains(e.id),
                 open: selecting
@@ -490,7 +537,7 @@ class _BrowserState extends State<Browser> {
                               ? 'Importing…'
                               : local
                               ? 'Import files'
-                              : 'Upload files',
+                              : 'Upload videos',
                           d.picking
                               ? null
                               : () => pickFiles(c, d, target: widget.parent),
@@ -526,7 +573,7 @@ class _BrowserState extends State<Browser> {
                         local
                             ? 'Import files to keep them on this device.'
                             : canWrite
-                            ? 'Upload files or create a folder here.'
+                            ? 'Upload videos or create a folder here.'
                             : 'Files will appear here when the folder syncs.',
                       ),
               ),

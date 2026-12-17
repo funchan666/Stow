@@ -125,7 +125,8 @@ class Entry {
   });
   final String id, name;
   final int? node, parent;
-  final bool folder, personal, isMovie;
+  final bool folder, personal;
+  bool isMovie;
   final String? source, virtual, mime, local, sort, token, coverHint;
   final Set<String> aliases;
   final DateTime? date;
@@ -137,24 +138,25 @@ class Entry {
   String get ext =>
       name.contains('.') ? name.split('.').last.toLowerCase() : '';
   String? get lookup => source ?? virtual ?? coverHint;
+  static const _videoTypes = {
+    'mp4',
+    'mov',
+    'avi',
+    'mkv',
+    'webm',
+    'm3u8',
+    'm4v',
+    'mpeg',
+    'mpg',
+    '3gp',
+    'ts',
+  };
   bool get video =>
       !folder &&
       (isMovie ||
           stream != null ||
           mime?.startsWith('video/') == true ||
-          {
-            'mp4',
-            'mov',
-            'avi',
-            'mkv',
-            'webm',
-            'm3u8',
-            'm4v',
-            'mpeg',
-            'mpg',
-            '3gp',
-            'ts',
-          }.contains(ext));
+          _videoTypes.contains(ext));
   bool get audio =>
       !folder &&
       (mime?.startsWith('audio/') == true ||
@@ -266,6 +268,11 @@ class Entry {
     final kind = count(row['videoType']) ?? count(raw['videoType']);
     final movie =
         {1, 2, 4}.contains(kind) ||
+        addresses.any((s) {
+          final path = Uri.parse(s).path.toLowerCase();
+          return path.contains('.') &&
+              _videoTypes.contains(path.split('.').last);
+        }) ||
         [row, raw].any(
           (m) => text(m['videoId']) != null || text(m['videoName']) != null,
         );

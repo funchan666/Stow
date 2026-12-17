@@ -1,15 +1,39 @@
 import UIKit
 import Photos
+import PhotosUI
 import UniformTypeIdentifiers
 
-@MainActor final class DeviceFiles: NSObject, UIDocumentPickerDelegate {
+@MainActor final class DeviceFiles: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     private var response: CheckedContinuation<[URL],Never>?
+    private var selection: CheckedContinuation<[PHPickerResult],Never>?
 
-    func choose(from host: UIViewController) async throws -> [URL] {
-        guard response == nil, host.presentedViewController == nil else { throw Issue("Close the current sheet first.") }
+    func chooseVideos(from host: UIViewController) async throws -> [PHPickerResult] {
+        guard response == nil, selection == nil, host.presentedViewController == nil else { throw Issue("Close the current sheet first.") }
+        var config = PHPickerConfiguration()
+        config.filter = .videos
+        config.selectionLimit = 0
+        config.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration:config)
+        picker.delegate = self
+        return await withCheckedContinuation { continuation in
+            selection = continuation
+            host.present(picker,animated:true)
+        }
+    }
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated:true) {
+            let pending = self.selection
+            self.selection = nil
+            pending?.resume(returning:results)
+        }
+    }
+
+    func choose(from host: UIViewController, videosOnly: Bool) async throws -> [URL] {
+        guard response == nil, selection == nil, host.presentedViewController == nil else { throw Issue("Close the current sheet first.") }
         return await withCheckedContinuation { continuation in
             response = continuation
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes:[.data],asCopy:false)
+            let types: [UTType] = videosOnly ? [.movie, .video] : [.data]
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:false)
             picker.allowsMultipleSelection = true
             picker.delegate = self
             host.present(picker,animated:true)
@@ -32,6 +56,60 @@ import UniformTypeIdentifiers
 }
 
 extension Session {
+    // Photos provides a temporary URL valid only during the provider callback.
+    // Copy one item at a time directly to the same local store used by Files.
+    func importVideos(_ results: [PHPickerResult]) async throws -> [String] {
+        let dest = root.appending(path:"Local",directoryHint:.isDirectory)
+        var names: [String] = []
+        for result in results {
+            try api.check()
+            let provider = result.itemProvider
+            guard provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) else {
+                throw Issue("Choose a video from Photos.")
+            }
+            let title = provider.suggestedName
+            let movieType = provider.registeredTypeIdentifiers
+                .compactMap { UTType($0) }
+                .first { $0.conforms(to:.movie) && $0.preferredFilenameExtension != nil }
+            let preferredExtension = movieType?.preferredFilenameExtension
+            let name: String = try await withCheckedThrowingContinuation { continuation in
+                _ = provider.loadFileRepresentation(forTypeIdentifier:UTType.movie.identifier) { url, _ in
+                    guard let url else {
+                        continuation.resume(throwing:Issue("Could not load this video from Photos. Check your connection and try again."))
+                        return
+                    }
+                    do {
+                        let suggested = (title as NSString?)?.lastPathComponent ?? url.lastPathComponent
+                        let ext = url.pathExtension.isEmpty
+                            ? preferredExtension ?? (suggested as NSString).pathExtension : url.pathExtension
+                        guard !ext.isEmpty else { throw Issue("Photos did not supply a video format.") }
+                        let stem = (suggested as NSString).deletingPathExtension
+                        let base = stem.isEmpty || stem.hasPrefix(".") ? "Video" : stem
+                        let file = base + "." + ext
+                        let saved = try Session.copyLocalFile(url, named:file, to:dest)
+                        continuation.resume(returning:saved)
+                    } catch { continuation.resume(throwing:error) }
+                }
+            }
+            names.append(name)
+        }
+        try api.check()
+        return names
+    }
+
+    private nonisolated static func copyLocalFile(_ url: URL, named name: String, to dest: URL) throws -> String {
+        let fm = FileManager.default
+        try fm.createDirectory(at:dest,withIntermediateDirectories:true)
+        var target = dest.appending(path:name)
+        var i = 1
+        while fm.fileExists(atPath:target.path) {
+            i += 1
+            target = dest.appending(path:"\(i) – "+name)
+        }
+        try fm.copyItem(at:url,to:target)
+        return target.lastPathComponent
+    }
+
     func localFile(_ name: String) throws -> URL {
         let parts = name.components(separatedBy:"/")
         guard !parts.contains(where:{ $0 == ".." || $0 == "." || $0.isEmpty }),
@@ -70,8 +148,6 @@ extension Session {
         for source in urls {
             try api.check()
             let copied = try await Task.detached(priority:.userInitiated) {
-                let fm = FileManager.default
-                try fm.createDirectory(at:dest,withIntermediateDirectories:true)
                 let access = source.startAccessingSecurityScopedResource()
                 defer { if access { source.stopAccessingSecurityScopedResource() } }
                 var issue: NSError?
@@ -80,16 +156,8 @@ extension Session {
                 NSFileCoordinator().coordinate(readingItemAt:source,options:[],error:&issue) { url in
                     guard let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
                           info.isRegularFile == true, info.isSymbolicLink != true else { return }
-                    let name = source.lastPathComponent
-                    var target = dest.appending(path:name)
-                    var i = 1
-                    while fm.fileExists(atPath:target.path) {
-                        i += 1
-                        target = dest.appending(path:"\(i) – "+name)
-                    }
                     do {
-                        try fm.copyItem(at:url,to:target)
-                        saved = target.lastPathComponent
+                        saved = try Session.copyLocalFile(url, named:source.lastPathComponent, to:dest)
                     } catch {
                         copyFailure = error
                     }

@@ -28,6 +28,7 @@ import UIKit
         super.sceneDidBecomeActive(scene)
         if let window { bridge?.account.window = window }
         bridge?.deliverLink()
+        bridge?.account.desk?.ads.preloadInterstitial()
         Task { @MainActor in
             await bridge?.account.revokeIfNeeded()
             if let session = bridge?.account.desk, session.online {

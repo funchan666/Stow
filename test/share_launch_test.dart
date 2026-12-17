@@ -22,17 +22,29 @@ void main() {
 
   final requests = <String>[];
   final confirmations = <int>[];
+  final drive = <Map<String, Object>>[];
+  final interstitials = <String>[];
+  final pickedSources = <String>[];
+  int? selectedBytes;
+  int bindings = 0;
   final workspace = {'record': {}, 'stars': [], 'links': {}};
   Future<Object?> Function(String)? detail;
   Future<void> start(
     WidgetTester tester, {
     String? initial,
     bool waitingForAd = false,
+    bool free = false,
   }) async {
     final session = {
       ...profile,
+      if (free) 'member': false,
       if (waitingForAd) ...{'member': false, 'launchPending': true},
     };
+    drive.clear();
+    selectedBytes = null;
+    bindings = 0;
+    interstitials.clear();
+    pickedSources.clear();
     requests.clear();
     confirmations.clear();
     detail = null;
@@ -51,8 +63,15 @@ void main() {
           return workspace;
         case 'local':
           return [];
+        case 'pick':
+          pickedSources.add(args['source'] as String);
+          return [];
+        case 'interstitial':
+          interstitials.add(args['trigger'] as String);
+          return null;
         case 'state':
         case 'start':
+        case 'refresh':
         case 'consent':
           return session;
         case 'request':
@@ -60,6 +79,26 @@ void main() {
             final code = args['query']['externalLinks'] as String;
             requests.add(code);
             return detail?.call(code);
+          }
+          if (args['route'] == 'resource/tree/page') {
+            return {'list': drive, 'total': drive.length};
+          }
+          if (args['route'] == 'land-page/info_by_links_list') return [];
+          if (args['route'] == 'resource/bind/preview') {
+            return {'fileCount': 1, 'selectedBytes': selectedBytes};
+          }
+          if (args['route'] == 'resource/bind/batch') {
+            bindings++;
+            final body = args['body'] as Map;
+            drive.add({
+              'id': 7,
+              'parentId': body['parentId'] as int,
+              'externalLinks': body['externalLinks'].single as String,
+              'name': 'Notes.txt',
+              'isFolder': false,
+              'fileSize': selectedBytes!,
+            });
+            return drive;
           }
           return {'list': [], 'total': 0};
         case 'linkShown':
@@ -89,6 +128,135 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  const clip = {
+    'name': 'Clip',
+    'isFolder': false,
+    'mimeType': 'video/mp4',
+    'landingPage': 'clip',
+    'fileSize': 100,
+  };
+
+  testWidgets(
+    'single video prompts before preview, retries and allows exact-fit free save',
+    (tester) async {
+      await start(tester, free: true);
+      detail = (_) async => clip;
+      await open(tester, 1, 'clip');
+      expect(confirmations, [1]);
+      expect(find.text('Save to watch'), findsOneWidget);
+      expect(find.text('See Plus plans'), findsOneWidget);
+      expect(find.byType(Preview), findsNothing);
+      final save = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Save to My drive'),
+      );
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Recheck space'), findsOneWidget);
+      selectedBytes = 100;
+      await tester.tap(find.text('Recheck space'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ready to save'), findsOneWidget);
+      expect(find.text('See Plus plans'), findsOneWidget);
+      expect(find.text('Continue and save'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(bindings, 0);
+      expect(interstitials, isEmpty);
+      expect(find.byType(Preview), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('a new scheme replaces an automatic unsaved-video prompt', (tester) async {
+    await start(tester, free: true);
+    detail = (_) async => clip;
+    await open(tester, 1, 'clip');
+    expect(find.text('Save to watch'), findsOneWidget);
+    detail = (_) async => {'name': 'Next.txt', 'isFolder': false};
+    await open(tester, 2, 'next');
+    expect(find.text('Save to watch'), findsNothing);
+    expect(find.text('Next.txt'), findsOneWidget);
+    expect(confirmations, [1, 2]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a saved share exposes Download without an upgrade prompt', (
+    tester,
+  ) async {
+    await start(tester, free: true);
+    drive.add({...clip, 'id': 3, 'parentId': 0, 'externalLinks': 'clip'});
+    detail = (_) async => clip;
+    await open(tester, 1, 'clip');
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Save to watch'), findsNothing);
+    expect(interstitials, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'a confirmed save checks one interstitial before leaving the share',
+    (tester) async {
+      await start(tester, free: true);
+      selectedBytes = 30;
+      detail = (_) async => {
+        'name': 'Notes.txt',
+        'landingPage': 'notes',
+        'isFolder': false,
+        'fileSize': 30,
+      };
+      await open(tester, 1, 'notes');
+      await tester.tap(find.text('Save 1 item'));
+      await tester.pumpAndSettle();
+      expect(bindings, 0);
+      await tester.tap(find.text('Continue and save'));
+      await tester.pumpAndSettle();
+      expect(bindings, 1);
+      expect(interstitials, ['saved']);
+      expect(find.text('Download'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('tap checks play once, folder return requires playback', (
+    tester,
+  ) async {
+    await start(tester, free: true);
+    drive.add({...clip, 'id': 3, 'parentId': 0, 'externalLinks': 'clip'});
+    detail = (_) async => clip;
+    await open(tester, 1, 'clip');
+    final context = tester.element(find.byType(Incoming));
+    final node = watch(context).inventory[3]!;
+    for (final played in [false, true]) {
+      // No media URL is supplied. Exercise the player's acknowledgement
+      // separately from merely visiting the preview route.
+      unawaited(preview(context, node, [node], fromFolder: true));
+      await tester.pumpAndSettle();
+      if (played)
+        tester.widget<Preview>(find.byType(Preview)).onVideoPlayback();
+      Navigator.pop(context);
+      await tester.pumpAndSettle();
+    }
+    expect(interstitials, ['videoPlay', 'videoPlay', 'folderReturn']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('upload offers video pickers and cancel does not queue a job', (
+    tester,
+  ) async {
+    await start(tester);
+    final context = tester.element(find.byType(Library));
+    for (final title in ['Videos from Photos', 'Videos from Files']) {
+      unawaited(pickFiles(context, watch(context), target: 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(find.byType(Transfers), findsNothing);
+    }
+    expect(pickedSources, ['photos', 'videoFiles']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'a ready workspace stays on Opening until the app open decision',

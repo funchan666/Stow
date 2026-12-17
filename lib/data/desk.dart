@@ -324,14 +324,14 @@ class Desk extends ChangeNotifier {
     return File(profile['root'] + '/' + relative);
   }
 
-  Future<List<Entry>> pick({int? target}) async {
+  Future<List<Entry>> pick({int? target, String source = 'files'}) async {
     if (picking) return const [];
     picking = true;
     changed();
     try {
       List<String> names;
       try {
-        names = List<String>.from(await api.call('pick'));
+        names = List<String>.from(await api.call('pick', {'source': source}));
       } finally {
         await reloadLocal();
       }
@@ -386,9 +386,17 @@ class Desk extends ChangeNotifier {
           previous.lookup != item.lookup)
         continue;
       item.size ??= previous.size;
+      if (item.source != null && previous.video) item.isMovie = true;
     }
     final missing = items.where(
-      (e) => !e.folder && ((e.video && e.cover == null) || e.size == null),
+      (e) =>
+          !e.folder &&
+          ((e.video && e.cover == null) ||
+              e.size == null ||
+              (e.ext.isEmpty &&
+                  e.mime == null &&
+                  !e.video &&
+                  e.source != null)),
     );
     final extra = await api.metadata(
       missing.map((e) => e.lookup).whereType<String>(),
@@ -397,6 +405,7 @@ class Desk extends ChangeNotifier {
     for (final e in missing) {
       final match = extra[e.lookup];
       if (match == null || match.folder) continue;
+      if (e.source != null && match.video) e.isMovie = true;
       if (e.video) e.cover ??= match.cover;
       if (e.source != null && e.source == e.lookup) e.size ??= match.size;
     }
@@ -514,7 +523,7 @@ class Desk extends ChangeNotifier {
 
   Entry granted(Entry e) {
     if (e.local != null) return e;
-    if (!verified || storage.available == null) throw Issue.refresh;
+    if (!verified) throw Issue.refresh;
     final source = e.virtual ?? e.source;
     final matches = inventory.values.where(
       (f) =>
@@ -525,6 +534,9 @@ class Desk extends ChangeNotifier {
               : source != null && (source == f.source || source == f.virtual)),
     );
     if (matches.isEmpty) throw Issue.unsaved;
+    // An unrelated file with an unknown size cannot turn a missing copy into
+    // a playable one. Only existing copies need a complete lock calculation.
+    if (storage.available == null) throw Issue.refresh;
     return matches.where((f) => !isLocked(f)).firstOrNull ??
         (throw Issue.locked);
   }
@@ -548,6 +560,7 @@ class Desk extends ChangeNotifier {
         }
       }
       if (extra != null && !extra.folder && extra.aliases.contains(key)) {
+        if (extra.video) item.isMovie = true;
         item.file ??= extra.file;
         item.stream ??= extra.stream;
       }

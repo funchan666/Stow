@@ -287,9 +287,16 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         d.profile['plusBusy'] == true ||
         nav == null ||
         nav.userGestureInProgress ||
-        top is! PageRoute ||
+        top == null ||
         !top.isCurrent)
       return;
+    // Only an automatic prompt yields to a newly delivered share.
+    // Do not close a user-initiated confirmation or purchase.
+    if (top.settings == _automaticVideoPrompt) {
+      nav.pop();
+      return;
+    }
+    if (top is! PageRoute) return;
     if (top.animation?.isAnimating == true ||
         top.secondaryAnimation?.isAnimating == true) {
       dispatch();
@@ -322,6 +329,10 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       if (!mounted || d != desk || pending?.id != id) return;
       if (shown == true) {
         pending = null;
+        final top = routes.top;
+        if (top is _IncomingRoute && top.delivery == id) {
+          top.pageKey.currentState?.offerSingleVideo();
+        }
       } else {
         // A native sheet can cover Flutter without a route or lifecycle change.
         _linkRetry?.cancel();
@@ -339,27 +350,41 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     ModalRoute<dynamic>? source,
     _InterstitialTrigger trigger,
   ) async {
-    if (!mounted ||
-        desk != d ||
-        !d.active ||
-        !d.online ||
-        d.member != false ||
-        d.picking ||
+    void skip(String reason) =>
+        debugPrint('Interstitial ${trigger.name} skipped: $reason');
+    if (!mounted || desk != d || !d.active || !d.online || d.member != false) {
+      skip('account ineligible or not ready');
+      return;
+    }
+    if (d.picking ||
         pending != null ||
         deleting != null ||
         d.profile['plusBusy'] == true ||
-        d.profile['adBusy'] == true ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-        source == null ||
+        d.profile['adBusy'] == true) {
+      skip('another action is active');
+      return;
+    }
+    // Use the route at the point of the tap/pop. The native visibility
+    // notification travels separately and may describe the previous page.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        source is! PageRoute ||
         !source.isCurrent ||
-        navigation.currentState?.userGestureInProgress != false) {
+        source.isFirst ||
+        navigation.currentState?.userGestureInProgress != false ||
+        (source.settings.name == 'preview') !=
+            (trigger == _InterstitialTrigger.videoPlay) ||
+        (trigger == _InterstitialTrigger.saved && source is! _IncomingRoute)) {
+      skip('source page is not active');
       return;
     }
     _ratingTimer?.cancel();
     try {
       await d.api.call('interstitial', {'trigger': trigger.name});
-    } catch (_) {
+    } catch (error) {
       // Ad delivery is optional. Never turn a save or playback into an error.
+      debugPrint(
+        'Interstitial ${trigger.name}: bridge failed (${error.runtimeType})',
+      );
     }
   }
 

@@ -42,6 +42,7 @@ struct AdFrequency {
     private var ready = false
     var loading = false
     private let launchLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "AppOpen")
+    private let interstitialLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Interstitial")
     private(set) var launchPending = true
     private var launchTimer: Task<Void,Never>?
     private var launchRequest: Task<Void,Never>?
@@ -167,33 +168,46 @@ struct AdFrequency {
                 self?.preload = nil
                 return
             }
-            let item = try? await InterstitialAd.load(with:id,request:Request())
-            guard let self, !Task.isCancelled else { return }
-            self.preload = nil
-            guard self.eligible(3)?.id == id else { return }
-            if let item {
+            do {
+                let item = try await InterstitialAd.load(with:id,request:Request())
+                guard let self, !Task.isCancelled else { return }
+                self.preload = nil
+                guard self.eligible(3)?.id == id else { return }
                 self.cached = (item, Date().addingTimeInterval(3600))
-            } else {
+                self.interstitialLog.info("Ad cached")
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.preload = nil
                 self.retryAfter = Date().addingTimeInterval(60)
+                self.interstitialLog.notice("Preload failed, code \((error as NSError).code)")
             }
         }
     }
     func interstitial(_ trigger: InterstitialTrigger) async {
-        guard !launchPending, !presenting, !loading else { return }
+        func skip(_ reason: String) {
+            interstitialLog.notice("\(trigger.rawValue, privacy: .public) skipped: \(reason, privacy: .public)")
+        }
+        guard !launchPending, !presenting, !loading else { skip("another ad is active"); return }
         defer { preloadInterstitial() }
-        guard let desk, let id = available(3), interstitialUnit == id,
-              let cached, cached.expires > Date(),
-              let account, account.desk === desk, !account.deletingAccount,
-              account.launch.code == nil, !desk.billing.busy,
-              !desk.atRoot, desk.covered == (trigger == .videoPlay),
-              let window = account.window, window.isKeyWindow,
+        guard let desk, desk.online, desk.member == false else { skip("account ineligible"); return }
+        guard let unit = placement(3) else { skip("missing or mismatched Google adType 3"); return }
+        guard eligible(3) != nil else { skip("consent or SDK unavailable"); return }
+        guard frequency.allows(3, minutes:unit.minutes) else { skip("display interval"); return }
+        guard interstitialUnit == unit.id, let cached, cached.expires > Date() else {
+            skip("no preloaded ad")
+            return
+        }
+        guard let account, account.desk === desk, !account.deletingAccount,
+              account.launch.code == nil, !desk.billing.busy else { skip("account, share or purchase busy"); return }
+        guard let window = account.window, window.isKeyWindow,
               window.windowScene?.activationState == .foregroundActive,
               let controller = window.rootViewController, controller.presentedViewController == nil,
-              controller.viewIfLoaded?.window === window else { return }
+              controller.viewIfLoaded?.window === window else { skip("no active presenter"); return }
         // The current operation consumes a ready ad or skips it permanently.
         self.cached = nil
         let item = cached.ad
-        do { try item.canPresent(from:controller) } catch { return }
+        do { try item.canPresent(from:controller) }
+        catch { skip("cannot present, code \((error as NSError).code)"); return }
         slot = 3
         responseID = item.responseInfo.responseIdentifier
         ad = item
@@ -202,6 +216,7 @@ struct AdFrequency {
             completion = continuation
             presenting = true
             desk.changed()
+            interstitialLog.notice("\(trigger.rawValue, privacy: .public) presenting")
             item.present(from:controller)
         }
         desk.changed()
@@ -354,6 +369,7 @@ struct AdFrequency {
         let now = Date()
         frequency.record(slot, at:now)
         if slot == 1 { launchLog.info("App open impression recorded") }
+        if slot == 3 { interstitialLog.notice("Impression recorded") }
         var info: Map = ["format":slot == 1 ? "App open" : slot == 3 ? "Interstitial" : "Rewarded",
                          "date":ISO8601DateFormatter().string(from:now)]
         info["responseID"] = responseID
@@ -367,6 +383,8 @@ struct AdFrequency {
         presenting = false
         if slot == 1 {
             finishLaunch(error.map { "presentation failed, code \(($0 as NSError).code)" } ?? "dismissed")
+        } else if slot == 3, let error {
+            interstitialLog.notice("Presentation failed, code \((error as NSError).code)")
         }
         completion?.resume()
         completion = nil

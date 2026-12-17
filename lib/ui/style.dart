@@ -671,8 +671,10 @@ Future<T?> panel<T>(
   String title,
   WidgetBuilder content, {
   bool dismiss = true,
+  RouteSettings? settings,
 }) => showModalBottomSheet<T>(
   context: context,
+  routeSettings: settings,
   isScrollControlled: true,
   useSafeArea: true,
   isDismissible: dismiss,

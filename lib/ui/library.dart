@@ -256,6 +256,7 @@ Widget fileTile(
   BuildContext c,
   Entry file,
   VoidCallback open, {
+  Widget? download,
   VoidCallback? more,
   VoidCallback? choose,
   bool selected = false,
@@ -321,6 +322,7 @@ Widget fileTile(
             tapIcon('More', 'More actions for ' + file.name, more),
         ],
       ),
+      if (download != null) download,
     ],
   );
 }
@@ -408,11 +410,12 @@ class FileList extends StatelessWidget {
     this.refresh,
     this.empty,
     this.actions = true,
+    this.downloads = false,
     this.onMore,
     super.key,
   });
   final List<Entry> files;
-  final bool grid, actions, flat, selectTiles;
+  final bool grid, actions, flat, selectTiles, downloads;
   final List<Widget> headers;
   final Widget? empty;
   final ValueChanged<Entry>? open, toggle, onMore;
@@ -438,6 +441,18 @@ class FileList extends StatelessWidget {
           : null;
       final choose = toggle == null ? null : () => toggle!(e);
       final on = selected?.call(e) ?? false;
+      Widget? download;
+      if (downloads && !e.folder) {
+        try {
+          final node = d.granted(e);
+          download = link(
+            downloadLabel(d, node),
+            () => downloadFile(c, d, node),
+          );
+        } on Issue {
+          // A share must have an unlocked drive copy before downloading.
+        }
+      }
       if (grid && !large(context) && selectTiles && choose != null) {
         return _selectionTile(context, e, on, choose);
       }
@@ -446,6 +461,7 @@ class FileList extends StatelessWidget {
           context,
           e,
           enter,
+          download: download,
           more: more,
           choose: choose,
           selected: on,
@@ -484,14 +500,37 @@ class FileList extends StatelessWidget {
         child: Column(
           children: [
             if (i > 0) ruleLine(large(context) ? 0 : 60),
-            fileLine(
-              context,
-              e,
-              enter,
-              more: more,
-              choose: choose,
-              selected: on,
-              detail: flat ? _recentDetail(d, e) : null,
+            LayoutBuilder(
+              builder: (ctx, bounds) {
+                final below =
+                    large(ctx) ||
+                    bounds.maxWidth < (choose == null ? 320 : 374);
+                final row = fileLine(
+                  ctx,
+                  e,
+                  enter,
+                  more: more,
+                  choose: choose,
+                  selected: on,
+                  detail: flat ? _recentDetail(d, e) : null,
+                );
+                if (download == null) return row;
+                if (below) {
+                  return stackOf([
+                    row,
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: download,
+                    ),
+                  ], gap: 0);
+                }
+                return Row(
+                  children: [
+                    Expanded(child: row),
+                    download,
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -535,7 +574,7 @@ class FileList extends StatelessWidget {
                                               2.7 +
                                           10,
                                     )
-                              : width * .76 + 83,
+                              : width * .76 + 83 + (downloads ? 44 : 0),
                           mainAxisSpacing: 14,
                           crossAxisSpacing: 14,
                         ),
@@ -749,7 +788,7 @@ class _RecentsState extends State<Recents> {
                 if (d.online)
                   tapIcon(
                     'Upload',
-                    'Upload to My drive',
+                    'Upload videos',
                     () => pickFiles(c, d, target: 0),
                   ),
               ],

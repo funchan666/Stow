@@ -552,12 +552,25 @@ void driveContract() {
       final quote = await desk.plan([b, b], 0);
       expect(quote.total, 7);
       expect(quote.fits, true);
-      expect(await desk.commit(quote, saved.add), isTrue);
+      var confirmed = 0;
+      Future<void> onConfirmed() async {
+        confirmed++;
+      }
+
+      expect(
+        await desk.commit(quote, saved.add, onConfirmed: onConfirmed),
+        isTrue,
+      );
+      expect(confirmed, 1);
       expect(saved, ['b']);
       expect(desk.granted(b).node, 2);
       expect(desk.storage.available, 0);
       // A repeated, already-reconciled selection is not another ad trigger.
-      expect(await desk.commit(quote, saved.add), isFalse);
+      expect(
+        await desk.commit(quote, saved.add, onConfirmed: onConfirmed),
+        isFalse,
+      );
+      expect(confirmed, 1);
     },
   );
 }

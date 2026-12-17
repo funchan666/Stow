@@ -1,5 +1,7 @@
 part of '../main.dart';
 
+const _automaticVideoPrompt = RouteSettings(name: 'incoming-video-prompt');
+
 void incoming(BuildContext c, String? source) {
   if (source == null) {
     app(c).message('This item has no share code.');
@@ -187,6 +189,7 @@ class _IncomingState extends State<Incoming> {
   String? issue;
   int target = 0;
   int _loadVersion = 0;
+  bool _offerSingleVideo = false;
   final excluded = <String>{};
   @override
   void initState() {
@@ -205,6 +208,8 @@ class _IncomingState extends State<Incoming> {
       if (reopening) {
         root = null;
         _items = [];
+        excluded.clear();
+        _offerSingleVideo = false;
       }
       loading = true;
       issue = null;
@@ -215,10 +220,32 @@ class _IncomingState extends State<Incoming> {
       root = share;
       _items = items;
       await d.reload();
+      if (mounted && version == _loadVersion && d.active) {
+        _offerSingleVideo = (version == 1 || reopening) && share.video;
+      }
     } catch (e) {
       if (mounted && version == _loadVersion) issue = explain(e);
     } finally {
-      if (mounted && version == _loadVersion) setState(() => loading = false);
+      if (mounted && version == _loadVersion) {
+        setState(() => loading = false);
+        offerSingleVideo();
+      }
+    }
+  }
+
+  // A scheme delivery must be acknowledged before a sheet covers the page.
+  // Both the link acknowledgement and the drive lookup can finish first.
+  void offerSingleVideo() {
+    if (!_offerSingleVideo ||
+        !visible ||
+        loading ||
+        busy ||
+        app(context).pending != null)
+      return;
+    _offerSingleVideo = false;
+    final file = files.singleOrNull;
+    if (file != null && file.video && needsSave(file)) {
+      unawaited(open(file, automatic: true));
     }
   }
 
@@ -233,8 +260,9 @@ class _IncomingState extends State<Incoming> {
     }
   }
 
-  Future<void> open(Entry e) async {
+  Future<void> open(Entry e, {bool automatic = false}) async {
     if (loading || busy || !visible || d.safety.hides(e)) return;
+    _offerSingleVideo = false;
     if (e.folder) {
       incoming(context, e.source);
       return;
@@ -272,17 +300,25 @@ class _IncomingState extends State<Incoming> {
                 style: body.copyWith(color: muted),
               ),
               primary('Save to My drive', () => Navigator.pop(ctx, 'save')),
-              if (account.member == false)
+              if (account.member == false) ...[
+                Text(
+                  'Plus includes $_plusSummary',
+                  style: small,
+                  textAlign: TextAlign.center,
+                ),
                 primary(
                   'See Plus plans',
                   () => Navigator.pop(ctx, 'plus'),
                   secondary: true,
                 ),
+              ],
               link('Cancel', () => Navigator.pop(ctx)),
             ], gap: 12);
           },
+          settings: automatic ? _automaticVideoPrompt : null,
         );
-        if (!visible || choice == null) return;
+        if (!visible || choice == null || app(context).pending != null) return;
+        automatic = false;
         if (choice == 'plus') {
           await go(context, const PlusPage(), 'plus');
           continue;
@@ -293,81 +329,114 @@ class _IncomingState extends State<Incoming> {
     }
   }
 
+  Future<Object?> saveOptions(List<Entry> choices, Quote? checked) {
+    // Start once per user decision. Rebuilding the sheet while checking a
+    // profile or resizing the window must not restart the preflight.
+    late final check = checked == null
+        ? d.plan(choices, target)
+        : Future<Quote>.value(checked);
+    return panel<Object>(
+      context,
+      'Save to My drive',
+      (sheet) => FutureBuilder<Quote>(
+        future: check,
+        builder: (ctx, snapshot) {
+          final account = watch(ctx);
+          final free = account.member == false;
+          final benefits = illustratedSummary(
+            'MoonFolder',
+            Text('Plus includes $_plusSummary', style: strong),
+          );
+          final offer = snapshot.data;
+          if (offer == null) {
+            return stackOf([
+              Text(account.path(target), style: small),
+              if (free) benefits,
+              if (snapshot.hasError) ...[
+                Text(explain(snapshot.error!), style: strong),
+                primary('Recheck space', () => Navigator.pop(ctx, 'retry')),
+              ] else ...[
+                busyText('Checking files and available space…'),
+                if (free) primary('Continue and save', null, secondary: true),
+              ],
+              link('Cancel', () => Navigator.pop(ctx)),
+            ], gap: 12);
+          }
+          final stale =
+              account.storage.available != offer.available ||
+              account.member == null;
+          return stackOf([
+            Text(
+              offer.fits ? 'Ready to save' : 'More space needed',
+              style: heading,
+            ),
+            Text(
+              bytes(offer.total) +
+                  ' required  ·  ' +
+                  bytes(offer.available) +
+                  ' available',
+              style: strong,
+            ),
+            Text(account.path(offer.target), style: small),
+            if (stale) ...[
+              const Text(
+                'Your storage changed. Check space again before saving.',
+              ),
+              primary('Recheck space', () => Navigator.pop(ctx, 'retry')),
+            ] else ...[
+              if (free) ...[
+                benefits,
+                primary('See Plus plans', () => Navigator.pop(ctx, 'plus')),
+              ],
+              if (offer.fits)
+                primary(
+                  'Continue and save',
+                  () => Navigator.pop(ctx, offer),
+                  secondary: free,
+                )
+              else ...[
+                if (free && account.profile['rewardAvailable'] == true) ...[
+                  primary(
+                    'Watch an ad for ' + bytes(account.profile['reward']),
+                    () => Navigator.pop(ctx, 'reward'),
+                    secondary: true,
+                  ),
+                  Text('Temporary space resets at 04:00 UTC.', style: small),
+                ] else if (free && account.profile['rewardsExhausted'] == true)
+                  Text(
+                    'Daily ad rewards used. New rewards are available at 04:00 UTC.',
+                    style: small,
+                  )
+                else
+                  Text('Free up space or select fewer files.', style: small),
+                link('Recheck space', () => Navigator.pop(ctx, 'retry')),
+              ],
+            ],
+            link('Cancel', () => Navigator.pop(ctx)),
+          ], gap: 12);
+        },
+      ),
+    );
+  }
+
   Future<void> prepare(List<Entry> choices, {Entry? intended}) async {
-    if (busy) return;
+    if (busy || !visible) return;
     setState(() => busy = true);
     try {
+      var confirmSave = d.member != true;
       while (visible) {
-        final offer = await d.plan(choices, target);
-        if (!visible) return;
-        if (d.member != true || !offer.fits) {
-          final choice = await panel<String>(
-            context,
-            offer.fits ? 'Ready to save' : 'More space needed',
-            (ctx) {
-              final account = watch(ctx);
-              final free = account.member == false;
-              final stale =
-                  account.storage.available != offer.available ||
-                  account.member == null;
-              return stackOf([
-                Text(
-                  bytes(offer.total) +
-                      ' required  ·  ' +
-                      bytes(offer.available) +
-                      ' available',
-                  style: strong,
-                ),
-                Text(d.path(offer.target), style: small),
-                if (stale) ...[
-                  const Text(
-                    'Your storage changed. Check space again before saving.',
-                  ),
-                  primary('Recheck space', () => Navigator.pop(ctx, 'retry')),
-                ] else ...[
-                  if (free) ...[
-                    illustratedSummary(
-                      'MoonFolder',
-                      Text('Plus includes $_plusSummary', style: strong),
-                    ),
-                    primary('See Plus plans', () => Navigator.pop(ctx, 'plus')),
-                  ],
-                  if (offer.fits)
-                    primary(
-                      'Continue and save',
-                      () => Navigator.pop(ctx, 'save'),
-                      secondary: true,
-                    )
-                  else ...[
-                    if (free && account.profile['rewardAvailable'] == true) ...[
-                      primary(
-                        'Watch an ad for ' + bytes(account.profile['reward']),
-                        () => Navigator.pop(ctx, 'reward'),
-                        secondary: true,
-                      ),
-                      Text(
-                        'Temporary space resets at 04:00 UTC.',
-                        style: small,
-                      ),
-                    ] else if (free &&
-                        account.profile['rewardsExhausted'] == true)
-                      Text(
-                        'Daily ad rewards used. New rewards are available at 04:00 UTC.',
-                        style: small,
-                      )
-                    else
-                      Text(
-                        'Free up space or select fewer files.',
-                        style: small,
-                      ),
-                    link('Recheck space', () => Navigator.pop(ctx, 'retry')),
-                  ],
-                ],
-                link('Cancel', () => Navigator.pop(ctx)),
-              ], gap: 12);
-            },
-          );
-          if (!visible || choice == null) return;
+        Quote? offer;
+        if (!confirmSave) {
+          offer = await d.plan(choices, target);
+          if (!visible) return;
+        }
+        if (offer == null || d.member != true || !offer.fits) {
+          // Even if Plus becomes active, returning from plans does not submit
+          // a pending save without confirming the refreshed quote.
+          confirmSave = true;
+          final choice = await saveOptions(choices, offer);
+          if (!visible || choice == null || app(context).pending != null)
+            return;
           if (choice == 'plus') {
             await go(context, const PlusPage(), 'plus');
             continue;
@@ -377,26 +446,30 @@ class _IncomingState extends State<Incoming> {
             continue;
           }
           if (choice == 'retry') continue;
-          if (choice != 'save') return;
+          if (choice is! Quote) return;
+          offer = choice;
         }
-        final saved = await d.commit(offer, (key) {
-          if (mounted)
-            setState(
-              () => excluded.addAll(
-                files.where((e) => e.virtual == key).map((e) => e.id),
-              ),
+        final saved = await d.commit(
+          offer,
+          (key) {
+            if (mounted)
+              setState(
+                () => excluded.addAll(
+                  files.where((e) => e.virtual == key).map((e) => e.id),
+                ),
+              );
+          },
+          onConfirmed: () async {
+            if (!visible) return;
+            await app(context).interstitial(
+              d,
+              ModalRoute.of(context),
+              _InterstitialTrigger.saved,
             );
-        });
-        if (saved && visible) {
-          final owner = app(context);
-          await owner.interstitial(
-            d,
-            ModalRoute.of(context),
-            _InterstitialTrigger.saved,
-          );
-        }
+          },
+        );
         if (!d.active) return;
-        d.message('Saved to My drive');
+        d.message(saved ? 'Saved to My drive' : 'Already in My drive');
         if (intended != null && visible && app(context).pending == null) {
           d.granted(intended);
           preview(
@@ -405,7 +478,7 @@ class _IncomingState extends State<Incoming> {
             files,
             onMissing: open,
             fromFolder: root?.folder == true,
-            openedAfterSave: saved,
+            openedAfterSave: true,
           );
         }
         return;
@@ -452,6 +525,7 @@ class _IncomingState extends State<Incoming> {
       FileList(
         files,
         actions: false,
+        downloads: !busy && !loading,
         onMore: busy || loading || share?.folder != true
             ? null
             : (e) => shareOptions(context, d, e),

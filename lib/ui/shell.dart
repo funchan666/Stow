@@ -491,9 +491,9 @@ Future<void> addFiles(BuildContext context) async {
       ? await menu(context, 'Add to Stow', const [
           Choice(
             'upload',
-            'Upload to My drive',
+            'Upload videos',
             'DriveMark',
-            detail: 'Keep a copy here and in the cloud.',
+            detail: 'Choose videos from Photos or Files.',
           ),
           Choice(
             'import',

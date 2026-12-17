@@ -1,13 +1,14 @@
 part of '../main.dart';
 
 class Transfers extends StatefulWidget {
-  const Transfers({super.key});
+  const Transfers({this.showOffline = false, super.key});
+  final bool showOffline;
   @override
   State<Transfers> createState() => _TransfersState();
 }
 
 class _TransfersState extends State<Transfers> {
-  bool offline = false;
+  late bool offline = widget.showOffline;
   Transfer? _observed;
 
   @override
@@ -48,7 +49,7 @@ class _TransfersState extends State<Transfers> {
                 offline ? 'EmptyDirectory' : 'EmptyFlight',
                 offline ? 'No offline files' : 'No transfers yet',
                 offline
-                    ? 'Choose Save offline from a file in My drive.'
+                    ? 'Tap Download next to a file in My drive.'
                     : 'Uploads and downloads will appear here.',
                 action: 'Browse files',
                 tap: () => browse(context),

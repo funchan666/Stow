@@ -206,7 +206,13 @@ struct RatingHistory {
             try await desk.saveVideo(str(args["local"]) ?? "")
             return nil
         case "pick":
-            let urls = try await files.choose(from:present())
+            let source = str(args["source"]) ?? "files"
+            if source == "photos" {
+                let videos = try await files.chooseVideos(from:present())
+                return try await desk.importVideos(videos)
+            }
+            guard source == "files" || source == "videoFiles" else { throw Issue.invalid }
+            let urls = try await files.choose(from:present(), videosOnly:source == "videoFiles")
             try desk.api.check()
             return try await desk.copyFiles(urls)
         case "remove":

@@ -23,7 +23,10 @@ Future<void> preview(
     final source = files[i];
     if (source.node != null || source.local != null) continue;
     try {
-      files[i] = desk.granted(source);
+      final copy = desk.granted(source);
+      // A bound node can have a custom name without its original extension.
+      if (source.video) copy.isMovie = true;
+      files[i] = copy;
     } on Issue {
       // Keep unsaved neighbors in order. Opening one still requires access.
     }
@@ -39,7 +42,7 @@ Future<void> preview(
       fromBatch: fromBatch,
       startAt: startAt,
       openedAfterSave: openedAfterSave,
-      onVideoPlayback: (played) => playedVideo = played,
+      onVideoPlayback: () => playedVideo = true,
     ),
     'preview',
     full: true,
@@ -71,7 +74,7 @@ class Preview extends StatefulWidget {
   });
   final List<Entry> files;
   final int initial;
-  final ValueChanged<bool> onVideoPlayback;
+  final VoidCallback onVideoPlayback;
   final bool openedAfterSave;
   final int? startAt;
   final bool fromBatch;
@@ -119,7 +122,7 @@ class _PreviewState extends State<Preview> {
           playing = true;
           invite();
           scheduleHide();
-          if (item.video) widget.onVideoPlayback(true);
+          if (item.video) widget.onVideoPlayback();
         case 'paused':
           setState(() {
             playing = false;
@@ -188,9 +191,15 @@ class _PreviewState extends State<Preview> {
   Future<void> prepare({bool openedByTap = false}) async {
     final ticket = ++generation;
     final original = item;
-    widget.onVideoPlayback(false);
     tag = DateTime.now().microsecondsSinceEpoch.toString();
     bool current() => mounted && ticket == generation && d.active;
+    Future<void> checkPlay() {
+      return app(context).interstitial(
+        d,
+        ModalRoute.of(context),
+        _InterstitialTrigger.videoPlay,
+      );
+    }
     setState(() {
       problem = null;
       ready = false;
@@ -200,14 +209,11 @@ class _PreviewState extends State<Preview> {
       controls = true;
     });
     try {
-      // Check on the initial tap, before any file requests. A later fill must
-      // not interrupt playback, a swipe, or an automatic open after a save.
-      if (openedByTap && original.video) {
-        await app(context).interstitial(
-          d,
-          ModalRoute.of(context),
-          _InterstitialTrigger.videoPlay,
-        );
+      // A shared file can be renamed without an extension. Check once, when
+      // its type is known, and always before creating the player.
+      final knownVideo = original.video;
+      if (openedByTap && knownVideo) {
+        await checkPlay();
         if (!current()) return;
       }
       Entry file = original;
@@ -222,6 +228,13 @@ class _PreviewState extends State<Preview> {
           if (!current()) return;
           file = await d.media(original);
           if (!current()) return;
+          if (file.video && !knownVideo) {
+            original.isMovie = true;
+            if (openedByTap) {
+              await checkPlay();
+              if (!current()) return;
+            }
+          }
           if (player) {
             remote = file.stream ?? file.file;
           } else {
@@ -263,6 +276,26 @@ class _PreviewState extends State<Preview> {
       teaching = false;
     });
     prepare();
+  }
+
+  Future<void> download() async {
+    if (editing) return;
+    final ticket = generation;
+    final file = item;
+    editing = true;
+    hide?.cancel();
+    try {
+      if (player && ready) {
+        await d.run(() async {
+          await d.api.call('pause', {'tag': tag});
+        });
+      }
+      if (mounted && ticket == generation && d.active) {
+        await downloadFile(context, d, file);
+      }
+    } finally {
+      editing = false;
+    }
   }
 
   Future<void> review() async {
@@ -633,12 +666,19 @@ class _PreviewState extends State<Preview> {
                     index == 0 ? null : () => step(-1),
                   ),
                 Expanded(
-                  child: Center(
-                    child: primary(
-                      d.proof(item.id)['decision'] ?? 'Review file',
-                      ready && problem == null ? review : null,
-                      compact: true,
-                    ),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    children: [
+                      if (item.node != null && d.online && (ready || problem != null))
+                        link(downloadLabel(d, item), download),
+                      primary(
+                        d.proof(item.id)['decision'] ?? 'Review file',
+                        ready && problem == null ? review : null,
+                        compact: true,
+                      ),
+                    ],
                   ),
                 ),
                 if (multiple)
