@@ -277,6 +277,12 @@ class _AccountSettings extends StatelessWidget {
             future: d.canRateApp,
             builder: (context, snapshot) => _section('About Stow', [
               line(
+                'Contact support',
+                'Edit',
+                () => _contactSupport(c),
+                detail: _supportEmail,
+              ),
+              line(
                 'Terms of Use',
                 'SheetMark',
                 () => go(c, const Policy('TERMS_URL')),

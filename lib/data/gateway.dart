@@ -63,9 +63,21 @@ class Gateway {
     if (data == null) return (items: <Entry>[], cursor: null, feed: null);
     final page = mapOf(data);
     final more = flag(page['hasMore']) ?? (throw Issue.invalid);
-    final items = rows(
-      page['list'],
-    ).map((row) => Entry.read(row, hit: true)).toList();
+    final hits = page['list'];
+    if (hits is! List) throw Issue.invalid;
+    final items = <Entry>[];
+    Issue? problem;
+    for (final hit in hits) {
+      try {
+        final item = Entry.read(mapOf(hit), hit: true);
+        if (item.source != null) items.add(item);
+      } on Issue catch (error) {
+        problem ??= error;
+      }
+    }
+    if (hits.isNotEmpty && items.isEmpty) {
+      throw problem ?? const Issue('No usable share link was returned.');
+    }
     final next = more ? text(page['nextCursor']) : null;
     if (more && (items.isEmpty || next == null || next == cursor))
       throw Issue.invalid;

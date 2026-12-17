@@ -258,6 +258,100 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final (query, hits, expected) in [
+    (
+      '  https://share.invalid/clip/?from=app#test  ',
+      [
+        {'shortLink': 'other'},
+        {'id': 7},
+        {'shortlink': 'share.invalid/clip'},
+        {'shortLink': 'clip'},
+      ],
+      'clip',
+    ),
+    (
+      'share.invalid/album',
+      [
+        {'shortLink': 'other'},
+        {
+          'landingPage': 'album',
+          'netDiskInfo': {'shortLink': 'clip'},
+        },
+      ],
+      'clip',
+    ),
+    (
+      'stow://open?link=album',
+      [
+        for (final child in ['a', 'b'])
+          {
+            'landingPage': child,
+            'extraInfo': {'externalLinks': 'album'},
+          },
+      ],
+      'album',
+    ),
+    (
+      'renamed',
+      [
+        {'name': 'Missing link'},
+        {'shortLink': 'clip'},
+        {'shortLink': 'other'},
+      ],
+      'clip',
+    ),
+  ]) {
+    testWidgets('Search opens one matching share for $query', (tester) async {
+      await start(tester);
+      searchReply = (_) async => {'hasMore': false, 'list': hits};
+      detail = (key) async => {
+        'name': 'Shared notes.txt',
+        'isFolder': false,
+        'landingPage': key,
+      };
+      await tester.tap(find.text('Find a share'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pump();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      expect(searches, [query]);
+      expect(histories.single, [query]);
+      expect(requests, [expected]);
+      expect(find.byType(Incoming), findsOneWidget);
+      expect(find.text('Shared notes.txt'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('A hidden search hit never opens an unrelated share', (tester) async {
+    await start(tester);
+    searchReply = (_) async => {
+      'hasMore': false,
+      'list': [
+        {'shortLink': 'other'},
+        {'shortLink': 'clip', 'landingPage': 'hidden'},
+      ],
+    };
+    await tester.tap(find.text('Find a share'));
+    await tester.pumpAndSettle();
+    final desk = watch(tester.element(find.byType(Lookup)));
+    desk.safety.restore([
+      {
+        'name': 'Hidden share',
+        'keys': ['hidden'],
+        'date': '2026-01-01T00:00:00Z',
+      },
+    ]);
+    await tester.enterText(find.byType(TextField), 'clip');
+    await tester.pump();
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(find.text('Shares hidden'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('An empty result and a late response cannot open a stale share', (tester) async {
     await start(tester);
     final waiting = Completer<Object?>();
@@ -837,11 +931,14 @@ void main() {
         expect(tester.getSize(dock), dockSize);
         expect(find.text('Account'), findsOneWidget);
       }
+      await tester.pumpAndSettle();
+      expect(find.byType(PlusPage), findsNothing);
+      expect(tester.getSize(card).width, lessThan(cardSize.width));
+      expect(tester.getSize(dock).width, lessThan(dockSize.width));
       layoutInfo.value = layout;
       await tester.pumpAndSettle();
       expect(tester.getSize(card), cardSize);
       expect(tester.getSize(dock), dockSize);
-      expect(find.byType(PlusPage), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),

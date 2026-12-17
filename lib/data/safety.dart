@@ -8,6 +8,16 @@ class HiddenShare {
   final DateTime date;
   final String? reason;
 
+  String? get reportText {
+    if (reason == null) return null;
+    String singleLine(String value) => value.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    return 'Stow share report\n'
+        'Name: ${singleLine(name)}\n'
+        'Reason: ${singleLine(reason!)}\n'
+        'Date: ${date.toUtc().toIso8601String()}\n'
+        'Share ID: ${singleLine(keys.first)}';
+  }
+
   static Set<String> identities(Entry item) => {
     if (item.source != null) item.source!,
     ...item.aliases,
@@ -68,9 +78,9 @@ class ShareSafety {
     _keys = {for (final item in items) ...item.keys};
   }
 
-  Future<void> hide(Entry item, {String? reason}) async {
+  Future<HiddenShare?> hide(Entry item, {String? reason}) async {
     if (unavailable || item.node != null || item.local != null) throw Issue.invalid;
-    if (hides(item)) return;
+    if (hides(item)) return null;
     final entry = HiddenShare(
       item.name,
       HiddenShare.identities(item),
@@ -78,6 +88,7 @@ class ShareSafety {
       reason,
     );
     await _save([entry, ..._items]);
+    return entry;
   }
 
   Future<void> restoreItem(HiddenShare item) =>

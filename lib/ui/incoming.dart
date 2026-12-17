@@ -73,6 +73,22 @@ class _LookupState extends State<Lookup> {
     busy = false;
   }
 
+  String? _shareFor(String value, List<Entry> hits) {
+    final key = searchCode(value);
+    if (key != null) {
+      if (d.safety.hidesCode(key)) return null;
+      final exact = hits.where((item) => item.source == key).firstOrNull;
+      if (exact != null) return d.safety.hides(exact) ? null : exact.source;
+      final related = hits.where((item) => item.aliases.contains(key));
+      if (related.isNotEmpty) {
+        if (related.any(d.safety.hides)) return null;
+        final first = related.first.source;
+        return related.any((item) => item.source != first) ? key : first;
+      }
+    }
+    return d.safety.visible(hits).firstOrNull?.source;
+  }
+
   Future<void> search(String value, {bool retry = false}) async {
     if (value.isEmpty || (busy && value == query)) return;
     FocusScope.of(context).unfocus();
@@ -92,13 +108,11 @@ class _LookupState extends State<Lookup> {
         return;
       }
       if (page.items.isEmpty) return;
-      final matches = desk.safety.visible(page.items);
-      if (matches.isEmpty) {
+      final source = _shareFor(value, page.items);
+      if (source == null) {
         hidden = true;
         return;
       }
-      final source = matches.map((item) => item.source).toSet().singleOrNull;
-      if (source == null) throw const Issue('Enter one shared link or code.');
       incoming(context, source, origin: ShareOrigin.search);
       query = null;
     } catch (e) {

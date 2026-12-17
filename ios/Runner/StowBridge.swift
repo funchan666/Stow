@@ -133,6 +133,18 @@ struct RatingHistory {
 
     private func perform(_ method: String,_ args: Map) async throws -> Any? {
         switch method {
+        case "composeSupportEmail":
+            guard let address = args["address"] as? String,
+                  address.range(of:"^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+$",options:.regularExpression) != nil else { return false }
+            var draft = URLComponents()
+            draft.scheme = "mailto"
+            draft.path = address
+            let report = str(args["report"])
+            var fields = [URLQueryItem(name:"subject",value:report == nil ? "Stow support" : "Stow share report")]
+            if let report { fields.append(URLQueryItem(name:"body",value:report)) }
+            draft.queryItems = fields
+            guard let url = draft.url else { return false }
+            return await UIApplication.shared.open(url)
         case "restore":
             await account.restore()
             return accountState()

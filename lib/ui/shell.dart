@@ -240,6 +240,10 @@ class _WelcomeState extends State<Welcome> {
             'Try signing in again',
             widget.busy ? null : () => _signIn('restore'),
           ),
+        link(
+          'Contact support',
+          widget.busy ? null : () => _contactSupport(context),
+        ),
       ], gap: 0),
     );
   }

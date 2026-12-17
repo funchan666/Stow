@@ -1,5 +1,92 @@
 part of '../main.dart';
 
+const _supportEmail = 'LingTippens27@outlook.com';
+
+Future<void> _contactSupport(BuildContext c) => panel<void>(
+  c,
+  'Contact support',
+  (_) => stackOf([
+    illustratedSummary(
+      'DreamPost',
+      stackOf([
+        Text('How can we help?', style: heading),
+        Text(
+          'Tell us what happened. Leave out passwords and sign-in codes.',
+          style: small,
+        ),
+      ], gap: 4),
+    ),
+    const _SupportEmail(),
+  ]),
+);
+
+class _SupportEmail extends StatefulWidget {
+  const _SupportEmail({this.report});
+  final String? report;
+
+  @override
+  State<_SupportEmail> createState() => _SupportEmailState();
+}
+
+class _SupportEmailState extends State<_SupportEmail> {
+  bool opening = false, unavailable = false;
+
+  Future<void> compose() async {
+    if (opening) return;
+    setState(() => opening = true);
+    var opened = false;
+    try {
+      opened = await channel.invokeMethod<bool>('composeSupportEmail', {
+        'address': _supportEmail,
+        if (widget.report != null) 'report': widget.report,
+      }) == true;
+    } on PlatformException {
+      opened = false;
+    } on MissingPluginException {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      opening = false;
+      unavailable = !opened;
+    });
+  }
+
+  Future<void> copyAddress() async {
+    try {
+      await Clipboard.setData(const ClipboardData(text: _supportEmail));
+      if (mounted) app(context).message('Email address copied');
+    } on PlatformException {
+      if (mounted) app(context).message('Could not copy the email address.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => stackOf([
+    group([
+      line(
+        _supportEmail,
+        null,
+        copyAddress,
+        detail: 'Copy email address',
+        end: glyph('Copy', 20),
+      ),
+    ]),
+    if (unavailable)
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          'Could not open an email app. Copy the address to use another mail service.',
+          style: small.copyWith(color: risk),
+        ),
+      ),
+    primary(
+      widget.report == null ? 'Write an email' : 'Email report…',
+      opening ? null : compose,
+    ),
+  ], gap: 10);
+}
+
 class PrivacySafety extends StatelessWidget {
   const PrivacySafety({super.key});
 
@@ -38,7 +125,7 @@ class PrivacySafety extends StatelessWidget {
               ),
               Text(
                 'You choose what to save to My drive. Use the menu on a '
-                'share to hide it or save a report on this device.',
+                'share to hide it or email a report to Stow support.',
                 style: small,
               ),
             ], gap: 6),
@@ -193,7 +280,7 @@ Future<void> shareOptions(BuildContext c, Desk d, Entry item) async {
     Choice('hide', 'Block this share', 'Close',
         detail: 'Hide it for this account on this device.'),
     Choice('report', 'Report and hide', 'Edit',
-        detail: 'Save a report on this device for support.'),
+        detail: 'Hide this share and prepare an email to support.'),
   ], file: item);
   if (!c.mounted || !d.active || choice == null) return;
   String? reason;
@@ -227,8 +314,8 @@ Future<void> shareOptions(BuildContext c, Desk d, Entry item) async {
               ),
           ]),
           Text(
-            'Stow will hide this share and save the report locally. '
-            'Nothing is sent until you share the report yourself.',
+            'Stow will hide this share and save the report on this device. '
+            'You can review it before emailing support.',
             style: small,
           ),
           primary('Save report and hide', selection == null
@@ -240,11 +327,14 @@ Future<void> shareOptions(BuildContext c, Desk d, Entry item) async {
     if (!d.active || reason == null) return;
   }
   await d.run(() async {
-    await d.safety.hide(item, reason: reason);
-    if (d.active) {
-      d.message(reason == null
-          ? 'Share blocked on this device'
-          : 'Report saved in Hidden shares. Nothing sent.');
+    final saved = await d.safety.hide(item, reason: reason);
+    if (!d.active || saved == null) return;
+    if (saved.reason == null) {
+      d.message('Share blocked on this device');
+    } else if (c.mounted && ModalRoute.isCurrentOf(c) == true) {
+      await HiddenShares.details(c, d, saved, justSaved: true);
+    } else {
+      d.message('Report saved in Hidden shares. Nothing sent.');
     }
   });
 }
@@ -252,43 +342,42 @@ Future<void> shareOptions(BuildContext c, Desk d, Entry item) async {
 class HiddenShares extends StatelessWidget {
   const HiddenShares({super.key});
 
-  Future<void> details(BuildContext c, Desk d, HiddenShare item) async {
+  static Future<void> details(
+    BuildContext c,
+    Desk d,
+    HiddenShare item, {
+    bool justSaved = false,
+  }) async {
     final reason = item.reason;
-    final key = item.keys.first.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    final report = item.reportText;
     final action = await panel<String>(
       c,
-      reason == null ? 'Blocked share' : 'Local report',
+      justSaved ? 'Share hidden · Report saved' : reason == null ? 'Blocked share' : 'Local report',
       (ctx) => stackOf([
         Text(item.name, style: heading),
         Text(stamp(item.date), style: small),
-        if (reason != null) ...[
+        if (reason != null && report != null) ...[
           Text(reason, style: strong),
           Text(
-            'Stow saves this report locally. Sharing it includes the name, '
-            'reason, date and share ID. The ID may give access to the share. '
-            'Only send it to someone you trust.',
+            'The report includes the name, reason, date and share ID. '
+            'The ID may give access to the share. You decide whether to send it.',
             style: small,
           ),
-          primary('Share report…', () => Navigator.pop(ctx, 'share'), icon: 'Upload'),
-          if (app(ctx).info['SITE_URL'] != null)
-            link('Find support on our website', () => Navigator.pop(ctx, 'support')),
+          _SupportEmail(report: report),
+          link('Share report…', () => Navigator.pop(ctx, 'share')),
         ],
-        primary(
-          reason == null ? 'Unblock share' : 'Unblock and delete report',
-          () => Navigator.pop(ctx, 'restore'),
-          secondary: true,
-        ),
+        if (!justSaved)
+          primary(
+            reason == null ? 'Unblock share' : 'Unblock and delete report',
+            () => Navigator.pop(ctx, 'restore'),
+            secondary: true,
+          ),
       ]),
     );
     if (!c.mounted || !d.active) return;
-    if (action == 'support') {
-      await go(c, const Policy('SITE_URL'));
-    } else if (action == 'share' && reason != null) {
-      final name = item.name.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    if (action == 'share' && report != null) {
       await d.run(() async {
-        await d.api.call('share', {
-          'report': 'Stow share report\n$name\n$reason\n${item.date.toIso8601String()}\n$key',
-        });
+        await d.api.call('share', {'report': report});
       });
     } else if (action == 'restore') {
       if (reason != null && !await confirm(c, 'Delete local report?',
@@ -320,7 +409,7 @@ class HiddenShares extends StatelessWidget {
           ? centered(const Empty(
               'MoonFolder',
               'No hidden shares',
-              'Use the more button beside a shared file to block it or save a report.',
+              'Use the more button beside a shared file to block it or report it to support.',
               feature: true,
             ))
           : ListView.builder(

@@ -65,6 +65,24 @@ String? code(dynamic v) {
   return s;
 }
 
+String? searchCode(dynamic value) {
+  final raw = text(value)?.trim();
+  if (raw == null || raw.contains(RegExp(r'\s'))) return null;
+  if (!raw.contains('/')) return code(raw);
+  try {
+    final uri = Uri.parse(raw.contains('://') ? raw : 'https://$raw');
+    if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+    if (uri.scheme == 'stow' && uri.host == 'open' && !uri.hasPort) {
+      return code(uri.queryParameters['link']);
+    }
+    if (uri.scheme != 'https') return null;
+    return code(uri.queryParameters['link']) ??
+        code(uri.pathSegments.where((part) => part.isNotEmpty).lastOrNull);
+  } on FormatException {
+    return null;
+  }
+}
+
 DateTime? dateOf(dynamic value) {
   final n = count(value);
   if (n != null) {
@@ -217,26 +235,32 @@ class Entry {
     if (end != null && !end.isAfter(DateTime.now()))
       throw const Issue('This link has expired.');
     final row = raw['netDiskInfo'] is Map ? mapOf(raw['netDiskInfo']) : raw;
-    final landing = code(row['landingPage']);
+    final link = hit ? searchCode : code;
+    final outerLanding = hit && !identical(raw, row)
+        ? link(raw['landingPage'])
+        : null;
+    final landing = link(row['landingPage']) ?? outerLanding;
     final save =
         code(row['flow_virtual_net_disk']) ??
         code(raw['flow_virtual_net_disk']) ??
         landing;
-    final own = code(row['externalLinks']);
+    final own = link(row['externalLinks']);
+    final external = link(raw['externalLinks']);
     final shortLinks = [
       for (final fields in [raw, row]) ...[
-        code(fields['shortLink']),
-        code(fields['shortlink']),
+        link(fields['shortLink']),
+        link(fields['shortlink']),
       ],
     ].whereType<String>();
     final aliases = <String?>{
       save,
       own,
       landing,
-      code(raw['externalLinks']),
+      outerLanding,
+      external,
       ...shortLinks,
-      code(extra['externalLinks']),
-      code(ad['externalLinks']),
+      link(extra['externalLinks']),
+      link(ad['externalLinks']),
     }.whereType<String>().toSet();
     if (fallback != null && aliases.isNotEmpty && !aliases.contains(fallback))
       throw Issue.invalid;
@@ -247,7 +271,7 @@ class Entry {
         flag(raw['isFolder']) ??
         (hit ? false : throw Issue.invalid);
     final shareCode = hit
-        ? shortLinks.firstOrNull ?? landing ?? own ?? code(raw['externalLinks'])
+        ? shortLinks.firstOrNull ?? landing ?? own ?? external
         : landing ?? shortLinks.firstOrNull;
     final source = cloud
         ? own
