@@ -154,6 +154,11 @@ struct RatingHistory {
             return vc
         }
         switch method {
+        case "dismissLink":
+            if let id = args["id"] as? Int, id == account.launch.id {
+                account.launch.shown(id)
+            }
+            return nil
         case "linkShown":
             guard let id = args["id"] as? Int else { throw Issue.invalid }
             guard account.launch.id == id else { return true }
