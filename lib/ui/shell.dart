@@ -1,25 +1,92 @@
 part of '../main.dart';
 
-class Opening extends StatelessWidget {
+class Opening extends StatefulWidget {
   const Opening({super.key});
+
   @override
-  Widget build(BuildContext c) => Screen(
-    centered(
-      Semantics(
-        label: 'Opening Stow',
-        excludeSemantics: true,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            art('FoxRest', width: 156, height: 106),
-            little,
-            Text('Stow', style: brand),
-          ],
+  State<Opening> createState() => _OpeningState();
+}
+
+class _OpeningState extends State<Opening> with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _motion.reset();
+    } else if (!_motion.isAnimating) {
+      _motion.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  Widget _progress() {
+    const width = 112.0, segment = 42.0;
+    return Container(
+      width: width,
+      height: 5,
+      clipBehavior: Clip.antiAlias,
+      decoration: surface(actionFill, 3),
+      alignment: Alignment.centerLeft,
+      child: AnimatedBuilder(
+        animation: _motion,
+        child: Container(
+          width: segment,
+          height: 5,
+          decoration: surface(primaryBlue, 3),
+        ),
+        builder: (_, child) => Transform.translate(
+          offset: Offset((width + segment) * _motion.value - segment, 0),
+          child: child,
         ),
       ),
-    ),
-    header: false,
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return Screen(
+      centered(
+        Band(
+          child: Semantics(
+            label: 'Opening Stow',
+            excludeSemantics: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedBuilder(
+                  animation: _motion,
+                  child: art('FoxRest', width: 156, height: 106),
+                  builder: (_, child) => Transform.translate(
+                    offset: Offset(
+                      0,
+                      2 * (math.cos(_motion.value * 2 * math.pi) - 1),
+                    ),
+                    child: child,
+                  ),
+                ),
+                little,
+                Text('Stow', style: brand),
+                const SizedBox(height: 22),
+                if (reduce) Text('Opening…', style: small) else _progress(),
+              ],
+            ),
+          ),
+        ),
+      ),
+      header: false,
+    );
+  }
 }
 
 class Welcome extends StatefulWidget {
@@ -38,36 +105,111 @@ class Welcome extends StatefulWidget {
 
 class _WelcomeState extends State<Welcome> {
   bool agree = false;
+  bool showAgreementHint = false;
+  final _status = GlobalKey();
 
-  Widget _intro({required bool compact, required bool showArt}) => inset(
-    Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('Stow', style: compact ? brand.copyWith(fontSize: 40) : brand),
-        little,
-        Text(
-          'A home for your files.',
-          style: body.copyWith(fontSize: 18, color: muted),
-          textAlign: TextAlign.center,
+  void _signIn(String provider) {
+    // Recheck consent here, including for a delayed platform-view callback.
+    if (widget.busy) return;
+    if (agree) {
+      app(context).login(provider);
+      return;
+    }
+    setState(() => showAgreementHint = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _status.currentContext;
+      if (target == null || !showAgreementHint) return;
+      Scrollable.ensureVisible(
+        target,
+        duration: ease(target),
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    });
+  }
+
+  Widget _intro({required bool compact, required bool showArt}) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text('Stow', style: compact ? brand.copyWith(fontSize: 40) : brand),
+      const SizedBox(height: 4),
+      Text(
+        'A home for your files.',
+        style: body.copyWith(fontSize: 18, color: muted),
+        textAlign: TextAlign.center,
+      ),
+      if (showArt) ...[
+        SizedBox(height: compact ? 16 : 28),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(panelRadius),
+          child: moonLandscape(),
         ),
-        if (showArt) ...[
-          SizedBox(height: compact ? 16 : 24),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: compact ? 260 : 420),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(panelRadius),
-              child: moonLandscape(),
-            ),
-          ),
-        ],
       ],
-    ),
-    4,
+    ],
   );
 
+  Widget _agreement() {
+    final style = small.copyWith(fontSize: 14, letterSpacing: -.15);
+    void toggle() => setState(() {
+      agree = !agree;
+      showAgreementHint = false;
+    });
+
+    Widget policy(String title, String key) => Press(
+      () => go(context, Policy(key)),
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: style.copyWith(
+          color: accent,
+          fontWeight: FontWeight.w600,
+          decoration: TextDecoration.underline,
+          decorationColor: accent,
+        ),
+      ),
+    );
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      children: [
+        Semantics(
+          checked: agree,
+          enabled: !widget.busy,
+          label: 'I agree to the Terms of Use and Privacy Policy.',
+          onTap: widget.busy ? null : toggle,
+          excludeSemantics: true,
+          child: Press(
+            widget.busy ? null : toggle,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                dot(agree),
+                const SizedBox(width: 8),
+                Flexible(child: Text('I agree to the', style: style)),
+              ],
+            ),
+          ),
+        ),
+        // Keep the two links together if the sentence needs a second line.
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: policy('Terms of Use', 'TERMS_URL')),
+            ExcludeSemantics(child: Text(' and ', style: style)),
+            Flexible(child: policy('Privacy Policy', 'PRIVACY_URL')),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _controls() {
-    final appState = app(context);
-    final enabled = agree && !widget.busy;
+    final status = widget.busy
+        ? 'Signing in…'
+        : showAgreementHint
+        ? 'Please check the box to sign in.'
+        : widget.notice ?? '';
     return Band(
       child: stackOf([
         if (widget.shared)
@@ -79,64 +221,26 @@ class _WelcomeState extends State<Welcome> {
               textAlign: TextAlign.center,
             ),
           ),
-        inset(
-          Press(
-            widget.busy ? null : () => setState(() => agree = !agree),
-            Row(
-              children: [
-                dot(agree),
-                space,
-                Expanded(
-                  child: Text(
-                    'I agree to the Terms of Use and Privacy Policy.',
-                    style: body.copyWith(fontSize: 15),
-                  ),
-                ),
-              ],
-            ),
-            selected: agree,
-          ),
-          4,
-        ),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 16,
-          children: [
-            link(
-              'Terms of Use',
-              () => go(context, const Policy('TERMS_URL')),
-              underline: true,
-            ),
-            link(
-              'Privacy Policy',
-              () => go(context, const Policy('PRIVACY_URL')),
-              underline: true,
-            ),
-          ],
-        ),
+        _SignInButtons(onSelect: widget.busy ? null : _signIn),
         const SizedBox(height: 14),
-        _SignInButtons(
-          onSelect: enabled
-              ? (provider) {
-                  // An earlier native tap can arrive after the user unticks consent.
-                  if (agree && !widget.busy) appState.login(provider);
-                }
-              : null,
-        ),
-        little,
+        _agreement(),
         // Reserve one line so the centered buttons stay put during sign-in.
         Semantics(
+          key: _status,
           liveRegion: true,
           child: Text(
-            widget.busy ? 'Signing in…' : (widget.notice ?? ''),
-            style: body.copyWith(color: widget.busy ? muted : risk),
+            status,
+            style: small.copyWith(
+              fontSize: 14,
+              color: widget.busy ? muted : risk,
+            ),
             textAlign: TextAlign.center,
           ),
         ),
         if (widget.retry)
           link(
             'Try signing in again',
-            widget.busy ? null : () => appState.login('restore'),
+            widget.busy ? null : () => _signIn('restore'),
           ),
       ], gap: 0),
     );
@@ -164,10 +268,10 @@ class _WelcomeState extends State<Welcome> {
                     ],
                   )
                 : ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 388),
-                    child: stackOf([intro, controls], gap: compact ? 18 : 28),
+                    constraints: BoxConstraints(maxWidth: compact ? 340 : 380),
+                    child: stackOf([intro, controls], gap: compact ? 22 : 36),
                   ),
-            16,
+            box.maxWidth < 370 ? 16 : 24,
             compact ? 12 : 20,
           ),
         );
@@ -238,12 +342,12 @@ class _SignInButtonsState extends State<_SignInButtons> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final buttons = SizedBox(
-        // Two 48 pt touch targets, with 16 pt between the visible faces.
-        height: 104,
+        // Two full-width 52 pt controls separated by 12 pt.
+        height: 116,
         child: UiKitView(viewType: viewType, onPlatformViewCreated: _created),
       );
-      // Apple needs 140 pt plus the two 4 pt outer insets.
-      const minimumWidth = 148.0;
+      // Leave room for Google's short title in very narrow windows.
+      const minimumWidth = 164.0;
       if (box.maxWidth >= minimumWidth) return buttons;
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -270,6 +374,7 @@ class Library extends StatelessWidget {
         header: false,
       );
     }
+    if (d.launching) return const Opening();
     return Screen(
       IndexedStack(
         index: d.tab,

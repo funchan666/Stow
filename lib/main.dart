@@ -375,6 +375,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         d.active &&
         !busy &&
         !d.opening &&
+        !d.launching &&
         !d.picking &&
         d.transfers.pending == 0 &&
         !d.sharing.busy &&
@@ -410,6 +411,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         nav == null ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         d.opening ||
+        d.launching ||
         !d.workspaceReady ||
         d.member != false ||
         !d.online ||

@@ -4,7 +4,7 @@
 
 Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，目标为 iOS 17 及以上的 iPhone 和 iPad，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。签名团队尚未配置。
 
-[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 白底描边款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮按 Google 控件的内容宽度居中对齐。勾选协议后才可登录，登录中同时禁用。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
+[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 黑底款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮等宽，高 52 点，间距 12 点。下方的协议默认未勾选，点按登录时会提示先勾选。两个协议链接可独立打开。勾选后再次点按才发起授权，登录中同时禁用两个按钮。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
 
 **Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `devapi.io-jp.com`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
 
@@ -36,6 +36,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 ## 引导和弹窗
 
+- **启动与开屏广告** 系统启动图静态显示休息的狐狸，Flutter 接续狐狸轻动和蓝色加载条。开启减少动态效果时显示静态提示。无会话时直接进入登录页，登录或恢复会话后只在启动页尝试一次开屏。免费账户须满足 UMP、SDK、`getV2.data.adList` 中的 Google `adType=1` 广告位及其独立展示间隔。工作区就绪后，准备阶段最多等待 4 秒，通过后广告加载另限 4 秒。超时、未填充、收到分享或退到后台时放弃尚未展示的开屏。已展示时等广告关闭再承接分享。回到前台或进入首页后不补弹。设备日志分类 `AppOpen` 记录展示或跳过原因。
 - **插页广告** 免费账户转存到 My drive 成功、主动点开视频、视频实际播放后返回文件夹时，共用同一条展示间隔。读取 `getV2.adList` 里 `adType=3` 的 `displayInterval`，单位为分钟，缺失、无效或为零时用 2 分钟。按当前环境和账户记录 SDK 确认曝光的时间。只预加载一条，未到间隔、没有可用广告或当前页面不适合展示时直接跳过，不排队补弹。转存后自动开播不重复判断，暂停恢复和循环播放不触发新判断。
 - **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。静态稿展示查价中的状态。
 - **恢复购买** 用户主动恢复时请求一次 App Store 同步。按交易 ID 去重检查未完成交易与当前权益，并单独拉取 Stow 账号有效期。订单延迟同步时最多追加三轮检查，切换会话后取消。不凭 Apple 账号直接认领交易。无原订单绑定且后端尚未记账的换机恢复仍需服务端支持。

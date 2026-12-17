@@ -61,6 +61,7 @@ class Desk extends ChangeNotifier {
   Map<int, Entry> inventory = {};
   Storage storage = Storage({}, null);
   bool get online => profile['online'] == true;
+  bool get launching => profile['launchPending'] == true;
   bool? get member => profile['member'] as bool?;
   Guide? get guide {
     final day = text(profile['today']);
@@ -128,7 +129,6 @@ class Desk extends ChangeNotifier {
       transfers.restore(data['manifest']);
       workspaceReady = true;
       onWorkspace();
-      await reloadLocal();
       api.check();
       if (online) {
         _timer?.cancel();
@@ -136,8 +136,9 @@ class Desk extends ChangeNotifier {
           const Duration(seconds: 30),
           (_) => run(() => account('state')),
         );
-        await account('start');
-        await Future.wait([refreshHome(), account('consent')]);
+        await Future.wait([reloadLocal(), _startOnline()]);
+      } else {
+        await reloadLocal();
       }
     } catch (e) {
       problem = workspaceReady
@@ -150,11 +151,17 @@ class Desk extends ChangeNotifier {
     }
   }
 
+  Future<void> _startOnline() async {
+    await account('start');
+    await Future.wait([_refreshDrive(), account('consent')]);
+  }
+
   void update(Json value) {
     if (!active || value['session'] != api.session) return;
     final previous = capacity;
     final priorGuide = guide;
-    final blocked = profile['plusBusy'] == true || profile['adBusy'] == true;
+    final blocked =
+        launching || profile['plusBusy'] == true || profile['adBusy'] == true;
     profile = value;
     if (capacity != previous) _storage();
     changed();
@@ -408,6 +415,10 @@ class Desk extends ChangeNotifier {
 
   Future<void> refreshHome() async {
     await reloadLocal();
+    await _refreshDrive();
+  }
+
+  Future<void> _refreshDrive() async {
     if (!online) return;
     try {
       await reload();

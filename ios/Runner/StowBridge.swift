@@ -94,7 +94,10 @@ struct RatingHistory {
     }
 
     func deliverLink() {
-        if let link = pendingLink { emit("link",link) }
+        if let link = pendingLink {
+            account.desk?.ads.finishLaunch("share takes priority")
+            emit("link",link)
+        }
     }
 
     func layout(_ value: Map) {
@@ -175,6 +178,7 @@ struct RatingHistory {
         case "pause": return media?.pause(tag:str(args["tag"]))
         case "workspace":
             let workspace = try desk.readWorkspace()
+            desk.ads.beginLaunch()
             // An open can arrive between the login reply and Dart adopting its session.
             deliverLink()
             ratings.openedWorkspace()
@@ -195,6 +199,7 @@ struct RatingHistory {
         case "visibility":
             desk.atRoot = args["root"] as? Bool == true
             desk.covered = args["covered"] as? Bool == true
+            if !desk.atRoot { desk.ads.finishLaunch("left launch screen") }
             return nil
         case "local": return try await desk.listLocal()
         case "photos":
@@ -251,7 +256,7 @@ struct RatingHistory {
         case "refresh": await desk.updateProfile()
         case "consent":
             await desk.ads.prepare()
-            if desk.atRoot { await desk.ads.openIfReady() }
+            desk.ads.openIfReady()
         case "privacy": await desk.ads.privacy()
         case "reportAd":
             guard let url = URL(string:"https://support.google.com/ads/troubleshooter/4578507"),

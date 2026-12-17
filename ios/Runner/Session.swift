@@ -124,7 +124,7 @@ struct Limits {
     }
     func stop() {
         profileVersion += 1
-        ads.discardInterstitial()
+        ads.stop()
         remote = [:]
         membership = nil
         newUser = nil
@@ -142,6 +142,7 @@ struct Limits {
             if str(value) == nil { membership = .distantPast }
             else { membership = dateValue(value) }
             if newUser == nil { newUser = registrationFlag(profile, firstAccess: record.firstAccess) }
+            if member == true { ads.finishLaunch("Plus account") }
         } catch {
             if generation == profileVersion { membership = nil }
         }
@@ -205,7 +206,7 @@ extension Session {
             "rate":limits.rate, "maxBytes":limits.file, "maxLinks":limits.links,
             "reward":limits.reward, "rewardAvailable":ads.canReward, "privacy":ads.privacyRequired,
             "rewardsExhausted":member == false && limits.count > 0 && record.rewards.count >= limits.count,
-            "adBusy":ads.presenting || ads.loading,
+            "launchPending":ads.launchPending, "adBusy":ads.presenting || ads.loading,
             "welcome":record.welcome, "remindDay":record.remindDay,
             "today":String(Int(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)),
             "plusBusy":billing.busy, "pricingBusy":billing.loading,

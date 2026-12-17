@@ -24,7 +24,15 @@ void main() {
   final confirmations = <int>[];
   final workspace = {'record': {}, 'stars': [], 'links': {}};
   Future<Object?> Function(String)? detail;
-  Future<void> start(WidgetTester tester, {String? initial}) async {
+  Future<void> start(
+    WidgetTester tester, {
+    String? initial,
+    bool waitingForAd = false,
+  }) async {
+    final session = {
+      ...profile,
+      if (waitingForAd) ...{'member': false, 'launchPending': true},
+    };
     requests.clear();
     confirmations.clear();
     detail = null;
@@ -36,7 +44,7 @@ void main() {
       switch (call.method) {
         case 'restore':
           return {
-            'profile': profile,
+            'profile': session,
             if (initial != null) 'link': delivery(1, initial),
           };
         case 'workspace':
@@ -46,7 +54,7 @@ void main() {
         case 'state':
         case 'start':
         case 'consent':
-          return profile;
+          return session;
         case 'request':
           if (args['route'] == 'land-page/info_by_links') {
             final code = args['query']['externalLinks'] as String;
@@ -64,6 +72,12 @@ void main() {
       }
     });
     await tester.pumpWidget(const StowApp());
+    if (waitingForAd) {
+      // Opening animates continuously until the native decision arrives.
+      await tester.pump();
+      await tester.pump();
+      return;
+    }
     await tester.pumpAndSettle();
   }
 
@@ -75,6 +89,31 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'a ready workspace stays on Opening until the app open decision',
+    (tester) async {
+      await start(tester, waitingForAd: true);
+      expect(find.byType(Library), findsOneWidget);
+      expect(find.byType(Opening), findsOneWidget);
+      expect(find.byType(Dock), findsNothing);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('profile', {
+            ...profile,
+            'member': false,
+            'launchPending': false,
+          }),
+        ),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Opening), findsNothing);
+      expect(find.byType(Dock), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('cold open, repeated delivery and reopening after background', (
     tester,

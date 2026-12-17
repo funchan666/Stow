@@ -36,6 +36,13 @@ import UIKit
             }
         }
     }
+
+    override func sceneDidEnterBackground(_ scene: UIScene) {
+        super.sceneDidEnterBackground(scene)
+        if bridge?.account.window?.windowScene === scene {
+            bridge?.account.desk?.ads.finishLaunch("backgrounded")
+        }
+    }
 }
 
 final class StowController: FlutterViewController {
