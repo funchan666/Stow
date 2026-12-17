@@ -412,7 +412,9 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         if (guide == Guide.welcome) {
           await d.patch({'welcome': true, 'remindDay': d.profile['today']});
         }
-        if (plus && canContinue()) await nav.push(route(const PlusPage(), 'plus'));
+        if (plus && canContinue()) {
+          await nav.push(route(const PlusPage(), 'plus'));
+        }
       }
       if (canContinue() && d.profile['pendingAd'] == true) {
         final choice =
@@ -546,9 +548,11 @@ class _Routes extends NavigatorObserver {
       return;
     }
     // Back dismisses the share. The local sign-in button changes workspace instead.
-    unawaited(d.run(() async {
-      await d.api.call('dismissLink', {'id': id});
-    }));
+    unawaited(
+      d.run(() async {
+        await d.api.call('dismissLink', {'id': id});
+      }),
+    );
   }
 
   @override

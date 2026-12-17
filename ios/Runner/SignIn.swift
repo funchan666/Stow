@@ -118,6 +118,7 @@ struct ShareLaunch {
     func leaveDevice() {
         desk?.stop()
         desk = nil
+        launch.endSession(reconnecting:true)
     }
     func revokeIfNeeded() async {
         guard let current = desk, let id = current.api.identity?.apple else { return }
