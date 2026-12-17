@@ -307,7 +307,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     if (top.delivery != link.id) {
       if (page.busy) return;
       top.delivery = link.id;
-      page.load();
+      unawaited(page.load(reopening: true));
     }
     // In local mode the sign-in action still needs the original share.
     if (!d.online) {
@@ -394,6 +394,8 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         pending != null)
       return;
     prompting = d;
+    bool canContinue() =>
+        d.active && pending == null && !nav.canPop() && d.member == false;
     try {
       final guide = d.guide;
       if (d.tab == 0 && guide != null) {
@@ -410,10 +412,9 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         if (guide == Guide.welcome) {
           await d.patch({'welcome': true, 'remindDay': d.profile['today']});
         }
-        if (d.active && pending == null && plus && !nav.canPop() && d.member == false)
-          await nav.push(route(const PlusPage(), 'plus'));
+        if (plus && canContinue()) await nav.push(route(const PlusPage(), 'plus'));
       }
-      if (d.active && pending == null && d.profile['pendingAd'] == true && !nav.canPop()) {
+      if (canContinue() && d.profile['pendingAd'] == true) {
         final choice =
             await menu(nav.overlay!.context, 'Choose how to continue', [
               const Choice(
@@ -424,10 +425,9 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
               ),
               const Choice('ad', 'Continue with an ad', 'Back'),
             ]);
-        if (!d.active || choice == null || pending != null) return;
+        if (choice == null || !canContinue()) return;
         if (choice == 'plus') await nav.push(route(const PlusPage(), 'plus'));
-        if (d.active && pending == null && !nav.canPop() && d.member == false)
-          await d.account('ad');
+        if (canContinue()) await d.account('ad');
       }
     } catch (e) {
       d.report(e);
@@ -532,6 +532,24 @@ class _Routes extends NavigatorObserver {
   Route<dynamic>? top;
   @override
   void didStopUserGesture() => owner.dispatch();
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (owner.routes != this || route is! _IncomingRoute) return;
+    final d = owner.desk;
+    final id = route.delivery;
+    if (d == null || id == null || !d.active) return;
+    if (owner.pending?.id == id) {
+      owner.pending = null;
+      owner._linkRetry?.cancel();
+    } else if (d.online) {
+      return;
+    }
+    // Back dismisses the share. The local sign-in button changes workspace instead.
+    unawaited(d.run(() async {
+      await d.api.call('dismissLink', {'id': id});
+    }));
+  }
 
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {

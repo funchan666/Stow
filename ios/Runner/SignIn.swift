@@ -30,7 +30,9 @@ struct ShareLaunch {
         if id == delivery { code = nil }
     }
 
-    mutating func endSession() {
+    mutating func endSession(reconnecting: Bool = false) {
+        // Only an unshown external URL may continue through a forced sign-in.
+        if reconnecting && receivedScheme && code != nil { return }
         code = nil
         receivedScheme = false
     }
@@ -70,13 +72,13 @@ struct ShareLaunch {
         defaults.set(true,forKey:pendingClearKey)
         if Vault.clear("session") { defaults.removeObject(forKey:pendingClearKey) }
     }
-    func signOut() {
+    func signOut(reconnecting: Bool = false) {
         attempt = UUID()
         desk?.stop()
         desk = nil
         GIDSignIn.sharedInstance.signOut()
         clearCredential()
-        launch.endSession()
+        launch.endSession(reconnecting:reconnecting)
         canRestore = false
         busy = false
         boot = false
@@ -105,7 +107,7 @@ struct ShareLaunch {
         if deletingAccount { expiredDuringDeletion = true; return }
         current.stop()
         desk = nil
-        launch.endSession()
+        launch.endSession(reconnecting:true)
         notice = "Session expired. Reconnect to continue."
         onChange()
     }
@@ -120,7 +122,10 @@ struct ShareLaunch {
     func revokeIfNeeded() async {
         guard let current = desk, let id = current.api.identity?.apple else { return }
         let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
-        if desk === current && !deletingAccount && (state == .revoked || state == .notFound) { signOut(); onChange() }
+        if desk === current && !deletingAccount && (state == .revoked || state == .notFound) {
+            signOut(reconnecting:true)
+            onChange()
+        }
     }
     private func run(_ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
         guard !busy else { return }

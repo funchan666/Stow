@@ -150,6 +150,22 @@ final class RunnerTests: XCTestCase {
         XCTAssertNil(launch.code)
     }
 
+    func testOnlyUnopenedExternalLinksSurviveForcedSignIn() throws {
+        var launch = ShareLaunch()
+        launch.signedIn(["shortLink":"B"])
+        launch.endSession(reconnecting:true)
+        XCTAssertNil(launch.code)
+        let url = try XCTUnwrap(URL(string:"stow://open?link=A"))
+        XCTAssertTrue(launch.open(url))
+        launch.endSession(reconnecting:true)
+        launch.signedIn(["shortLink":"B"])
+        XCTAssertEqual(launch.code,"A")
+        launch.shown(launch.id)
+        launch.endSession(reconnecting:true)
+        launch.signedIn(["shortLink":"C"])
+        XCTAssertEqual(launch.code,"C")
+    }
+
     func testInvalidOrUnrelatedCallbacksDoNotClaimLoginFallback() throws {
         var launch = ShareLaunch()
         for raw in ["stow://open?link=", "stow://open?link=..", "stow://other?link=A",

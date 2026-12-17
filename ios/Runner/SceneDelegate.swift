@@ -4,10 +4,15 @@ import UIKit
 @MainActor private var bridge: StowBridge? { (UIApplication.shared.delegate as? AppDelegate)?.bridge }
 
 @MainActor class SceneDelegate: FlutterSceneDelegate {
+    private weak var lastContext: UIOpenURLContext?
+
     private func receive(_ contexts: Set<UIOpenURLContext>) {
         guard let account = bridge?.account else { return }
-        account.window = window
-        for context in contexts { account.url(context.url) }
+        if let window { account.window = window }
+        for context in contexts where context !== lastContext {
+            lastContext = context
+            account.url(context.url)
+        }
     }
 
     override func scene(_ scene: UIScene,willConnectTo session: UISceneSession,options options: UIScene.ConnectionOptions) {
@@ -21,7 +26,7 @@ import UIKit
 
     override func sceneDidBecomeActive(_ scene: UIScene) {
         super.sceneDidBecomeActive(scene)
-        bridge?.account.window = window
+        if let window { bridge?.account.window = window }
         bridge?.deliverLink()
         Task { @MainActor in
             await bridge?.account.revokeIfNeeded()

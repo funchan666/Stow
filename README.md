@@ -69,11 +69,12 @@ Transfers 为前台串行队列，导入时先复制文件到本机，校验整�
 
 - [工作区](lib/data/desk.dart)、[文件与容量](lib/data/models.dart)、[传输](lib/data/transfers.dart)、[分片上传](lib/data/multipart.dart)、[转存与分享](lib/data/publishing.dart) 管理业务状态。iOS 使用[蓝色睡狐图标](ios/Runner/Assets.xcassets/AppIcon.appiconset/Stow.png)，[原稿与提示词](Design/Woodcut/Sky/Art.md)保存在设计目录。[页面](lib/ui) 使用[雾蓝原创素材](assets/prints)。空态、请求失败、载入中和筛选无匹配分别展示。没有预置文件、收藏、审阅和用量。
 - [原生请求层](ios/Runner/Gateway.swift) 省略查询参数和 JSON 各层对象的 `input` 字段。`release-package/getV2` 继续用系统首选语言作为 `lang`，缺失时回退到 `en`。预签名上传不改动签名地址或文件内容。
-- [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。外链可通过 `stow://open?link=<短码>` 进入，未配置 Universal Links。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
+- [外链入口](ios/Runner/SceneDelegate.swift) 支持 `stow://open?link=<短码>`，未配置 Universal Links。冷启动、热启动和前台再次唤起均优先打开本次 Scheme，已在同一分享页时原地刷新。需要登录时保留待打开的分享。仅在没有有效分享 Scheme 时使用本次登录返回的 `shortLink` 或 `shortlink`。普通回前台不重放已展示的链接。
+- [请求层](lib/data/gateway.dart) 保留 Search 的原始 query、游标与 feedId。分享子目录按 `landingPage` 打开，每层默认全选。转存先核对虚拟短链、容量和已有副本，再分批绑定。未保存的文件需要先完成转存和访问检查。
 - [iOS 桥接](ios/Runner/StowBridge.swift) 和 [会话](ios/Runner/Session.swift) 负责 Apple / Google、钥匙串、带凭证的请求、系统选择器、系统分享、文件和媒体、StoreKit、广告同意与权益。沿用原来的账户隔离、收藏键、文件目录、审阅记录和 Transfers.json 日期基准。普通文件和部分未加密的点播 HLS 可离线保存。直播、加密、字节范围和外部轨道播放列表不在离线支持范围内。
 - [支付](ios/Runner/Checkout.swift) 保留 Flow 下单与确认、StoreKit 价格校验、订单归属、恢复和未完成交易处理。仅供沙盒，测试 SKU 仍为 `coins_1.99` 和 `conis_4.99`，对应 `usdPrice` 为 999 和 9999。广告依赖同意状态、账户权益与匹配的测试广告位。政策地址尚空，应用内提供沙盒说明，官网入口隐藏。
 - [容器适配](ios/Runner/SceneDelegate.swift) 传递宿主布局边距、分隔区、遮挡区和侧边偏好。Flutter 使用窗口和容器约束，处理不对称安全区、键盘、大字号和减弱动态效果。针对本机 27.2 SDK 编写新区域读取逻辑，运行时从 iOS 27.1 开始使用，早期系统沿用普通安全区。
 
 ## 测试用例
 
-[引导与文件](test/library_test.dart) · [上传、分享与转存](test/publishing_test.dart) · [iOS 会话](ios/RunnerTests/RunnerTests.swift)
+[引导与文件](test/library_test.dart) · [上传、分享与转存](test/publishing_test.dart) · [分享唤起](test/share_launch_test.dart) · [iOS 会话](ios/RunnerTests/RunnerTests.swift)

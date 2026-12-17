@@ -196,12 +196,16 @@ class _IncomingState extends State<Incoming> {
     });
   }
 
-  Future<void> load() async {
+  Future<void> load({bool reopening = false}) async {
     if (busy || !mounted || !d.online || d.safety.hidesCode(widget.linkCode)) {
       return;
     }
     final version = ++_loadVersion;
     setState(() {
+      if (reopening) {
+        root = null;
+        _items = [];
+      }
       loading = true;
       issue = null;
     });
