@@ -2,7 +2,7 @@ import Flutter
 import UIKit
 import StoreKit
 
-// One history per installation, shared by local mode and signed-in accounts.
+// One rating history per installation, shared across accounts.
 struct RatingHistory {
     private let defaults: UserDefaults
     private let firstUse = "Stow.rating.firstUse"
@@ -55,7 +55,6 @@ struct RatingHistory {
         guard account.launch.code == nil, ratings.canRequest(version:Setup.version),
               !account.busy, !account.deletingAccount, !desk.covered,
               !desk.billing.busy, !desk.ads.presenting, !desk.ads.loading,
-              !desk.ads.canOfferInterstitial,
               let window = account.window, window.isKeyWindow,
               let root = window.rootViewController, root.presentedViewController == nil,
               let scene = window.windowScene, scene.activationState == .foregroundActive else { return }
@@ -141,7 +140,6 @@ struct RatingHistory {
             switch args["provider"] as? String {
             case "google": await account.google()
             case "apple": await account.apple()
-            case "local": account.offline()
             default: throw Issue.invalid
             }
             return accountState()
@@ -172,7 +170,7 @@ struct RatingHistory {
         case "leave":
             guard !account.deletingAccount else { throw Issue("Account deletion is in progress.") }
             if args["clearActivity"] as? Bool == true { desk.clearActivity() }
-            if desk.online { account.signOut() } else { account.leaveDevice() }
+            account.signOut()
             return accountState()
         case "pause": return media?.pause(tag:str(args["tag"]))
         case "workspace":
@@ -190,7 +188,10 @@ struct RatingHistory {
             ratings.recordRequest(version:Setup.version)
             return nil
         case "save": try desk.save(args); return nil
-        case "state": return desk.snapshot()
+        case "state":
+            // The foreground refresh and periodic account tick also renew stale ads.
+            desk.ads.preloadInterstitial()
+            return desk.snapshot()
         case "visibility":
             desk.atRoot = args["root"] as? Bool == true
             desk.covered = args["covered"] as? Bool == true
@@ -258,8 +259,12 @@ struct RatingHistory {
                 throw Issue("Could not open Google's ad report form.")
             }
         case "reward": await desk.ads.reward()
-        case "queueAd": desk.ads.queueInterstitial()
-        case "ad": await desk.ads.interstitial()
+        case "interstitial":
+            guard let raw = args["trigger"] as? String, let trigger = InterstitialTrigger(rawValue:raw) else {
+                throw Issue.invalid
+            }
+            await desk.ads.interstitial(trigger)
+            return nil
         case "prices": await desk.billing.prices()
         case "purchase":
             guard let plan = Plan.all.first(where:{ $0.id == str(args["id"]) }) else { throw Issue.invalid }

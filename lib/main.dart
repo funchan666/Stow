@@ -277,6 +277,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         d == null ||
         !d.active ||
+        !d.online ||
         d == deleting ||
         !d.workspaceReady ||
         d.picking ||
@@ -308,11 +309,6 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       if (page.busy) return;
       top.delivery = link.id;
       unawaited(page.load(reopening: true));
-    }
-    // In local mode the sign-in action still needs the original share.
-    if (!d.online) {
-      pending = null;
-      return;
     }
     unawaited(_confirmLink(d, link.id));
   }
@@ -540,14 +536,9 @@ class _Routes extends NavigatorObserver {
     if (owner.routes != this || route is! _IncomingRoute) return;
     final d = owner.desk;
     final id = route.delivery;
-    if (d == null || id == null || !d.active) return;
-    if (owner.pending?.id == id) {
-      owner.pending = null;
-      owner._linkRetry?.cancel();
-    } else if (d.online) {
-      return;
-    }
-    // Back dismisses the share. The local sign-in button changes workspace instead.
+    if (d == null || id == null || !d.active || owner.pending?.id != id) return;
+    owner.pending = null;
+    owner._linkRetry?.cancel();
     unawaited(
       d.run(() async {
         await d.api.call('dismissLink', {'id': id});

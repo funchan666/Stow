@@ -4,20 +4,20 @@
 
 Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、导航、文件状态、队列及分享流程。工程只包含 iOS 宿主，目标为 iOS 17 及以上的 iPhone 和 iPad，界面为英语。Flutter 3.44 和 Dart 3.12，版本 1.0.0 (1)。在工程根目录解析 Flutter 依赖后，可从 `ios/Runner.xcworkspace` 打开 `Runner` scheme。签名团队尚未配置。
 
-[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 白底描边款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两者共用协议勾选和登录中状态，实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
+[登录页](lib/ui/shell.dart)内嵌 [iOS 官方登录控件](ios/Runner/SignInButtons.swift)。Apple 使用 [ASAuthorizationAppleIDButton](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidbutton) 白底描边款，Google 使用 [GIDSignInButton](https://developers.google.com/identity/sign-in/ios/reference/Classes/GIDSignInButton) 浅色款。两个按钮按 Google 控件的内容宽度居中对齐。勾选协议后才可登录，登录中同时禁用。实际授权与会话恢复沿用 [SignIn](ios/Runner/SignIn.swift)。[启动与登录](Design/Overview/Product/01-Start.png)为静态示意，按钮以 SDK 实际显示为准。
 
 **Debug、Profile 和 Release 都使用共用测试环境。** Bundle ID 和业务包名均为 `im.seex.lobo`。安装可能覆盖同标识的其他测试应用。请勿使用敏感文件或对外分发。主机为 `devapi.io-jp.com`，Ecloud 前缀为 `/app-api/ecloud`。发行配置查询的 `name` 沿用 `Stow`，后台注册待核实。可在忽略提交的 `Config/Sandbox.local.xcconfig` 中进行本地覆盖。
 
 ## 文件和审阅
 
-- **Recents** 用大图展示上次打开的文件。导入、上传和转存只更新最近列表，不会改写上次打开的记录。没有打开记录时，用最近处理过的文件标注 Recent file。登录后可筛选本机或云盘文件，使用 Search files 或 Paste 收取外链。登录协议初始未勾选。Use local files 可直接进入本机模式。
-- **Files** 中的湖蓝松林文件夹打开 My drive，浅蓝月亮文件夹打开 On this device。中间加号保留当前页面，登录后可上传到根目录、导入本机或新建文件夹。本机模式直接打开文档选择器。进入自建文件夹后可向该目录上传。登录后在本机目录通过 Select 多选文件，Upload 按钮显示文件数。确认目标目录并成功入队后打开 Transfers。
+- **Recents** 用大图展示上次打开的文件。导入、上传和转存只更新最近列表，不会改写上次打开的记录。没有打开记录时，用最近处理过的文件标注 Recent file。登录后可筛选本机或云盘文件，使用 Search files 或 Paste 收取外链。
+- **Files** 中的湖蓝松林文件夹打开 My drive，浅蓝月亮文件夹打开 On this device。中间加号保留当前页面，登录后可上传到根目录、导入本机或新建文件夹。进入自建文件夹后可向该目录上传。登录后在本机目录通过 Select 多选文件，Upload 按钮显示文件数。确认目标目录并成功入队后打开 Transfers。
 - **Starred** 按账户保留收藏标识。可以查找、排序、切换列表与网格，用 To review 筛出尚未审阅的文件。目录多选可同时包含文件和文件夹，Review 只打开其中的文件。
 - **Account** 提供存储和套餐详情、播放速度、重复播放、协议与账户操作。可从 Account 或 Files 进入 Reviews 和 Transfers。
 - **预览** 下滑打开下一项，上滑返回上一项。长文档从左右边缘切换，视频底部保留进度条手势。也可点 Previous 和 Next。文件审阅支持 Keep、Revise 和 Hold。Save & review next 保存意见后跳到本组下一份可访问、未审阅的文件。Reviews 按当前筛选导出 CSV，选择 All 可导出全部。分享面板关闭后清理临时 CSV，分享原文件不会附带本机批注。
 - **批量审阅与交付** 在文件夹里用 Select 选多份文件，或在 Starred 用 Review 开始。每个本机工作区保留一个有序批次，复用每份文件已有的决定和备注。从 Recents 或 Files 可以继续下一份，按选择顺序只导出本批已有意见的 CSV。标为 Keep 的文件全部可访问、属于同一云盘目录且符合数量限制时，可以送入分享页预选。用户检查并点 Create link 后才创建链接。结束或替换批次只清掉选择，原有批注保留。
 - **修改清单** 在 Recents 用 Import to review 导入本机文件，或用 Start a review 按顺序选取最近文件。预览时选 Review file → Revise，填写修改要求并保存。可定位的音视频可附上当前时间点。回到 Change list 可点文字重看对应片段，勾选完成或在 Done 里重新打开。清单保存在当前工作区，不随上传或文件链接发送。分享时预览单个文件或当前批次的未完成要求，仅发送预览文字。普通备注仍随原有审阅 CSV 导出。
-- **保存到相册** 本机导入的视频和有访问权限的普通云盘离线视频均可免费使用 Save to Photos。本机导入无需登录，离线副本在导出前重新核对原云盘节点。排除 HLS 播放列表，由 iOS 检查视频兼容性并且仅申请添加权限。
+- **保存到相册** 本机导入的视频和有访问权限的普通云盘离线视频均可免费使用 Save to Photos。云盘离线副本在导出前重新核对原云盘节点。排除 HLS 播放列表，由 iOS 检查视频兼容性并且仅申请添加权限。
 
 ## App Store 评分
 
@@ -36,7 +36,7 @@ Stow 用于存放、交付和逐项审阅文件。Flutter 负责页面布局、�
 
 ## 引导和弹窗
 
-- **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅，本机模式不显示购买入口。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。静态稿展示查价中的状态。
+- **Stow Plus** 在线账户从 Account 顶部的插画进入[套餐页](lib/ui/plus.dart)。会员可管理订阅。价格与计费周期来自 StoreKit。用户主动选择套餐后，底部展示扣费金额与周期。查价失败可重试或恢复购买。静态稿展示查价中的状态。
 - **恢复购买** 用户主动恢复时请求一次 App Store 同步。按交易 ID 去重检查未完成交易与当前权益，并单独拉取 Stow 账号有效期。订单延迟同步时最多追加三轮检查，切换会话后取消。不凭 Apple 账号直接认领交易。无原订单绑定且后端尚未记账的换机恢复仍需服务端支持。
 - **首次注册与日常提醒** 仅在确认登录用户没有 Plus 权益后显示。首次欢迎页列出免费容量和 Plus 权益。老用户每天首次回到 Recents 时显示独立的 Plus 提醒。两页都能跳过，同一账户同一天只展示一种。查看套餐只打开价格页。待打开的外链优先处理。
 - **新用户判断** 优先读取登录响应或用户资料中的 `isNewUser`、`newUser`、`isNew`。缺少标记时，注册时间与本机首次登录时间相差不足 60 秒视为新用户。两种依据都缺失时，仅对本机没有引导记录的账户显示一次欢迎页。引导记录按账户保存在本机。

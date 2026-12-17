@@ -2,6 +2,10 @@ import GoogleMobileAds
 import UserMessagingPlatform
 import UIKit
 
+enum InterstitialTrigger: String {
+    case saved, videoPlay, folderReturn
+}
+
 @MainActor final class Offers: NSObject, FullScreenContentDelegate {
     private weak var desk: Session?
     weak var account: SignIn?
@@ -16,6 +20,11 @@ import UIKit
     var privacyRequired = false
     private var ready = false
     var loading = false
+    // Warming the cache must never mark the UI busy or queue a presentation.
+    private var interstitialUnit: String?
+    private var cached: (ad: InterstitialAd, expires: Date)?
+    private var preload: Task<Void,Never>?
+    private var retryAfter = Date.distantPast
 
     init(_ desk: Session) { self.desk = desk; super.init() }
     private func placement(_ type: Int) -> (id: String, interval: Double)? {
@@ -28,13 +37,18 @@ import UIKit
                   let unit = placement["config"] as? Map, str(unit["appId"]) == app,
                   let id = str(unit["adUnitId"]), id.hasPrefix(publisher+"/"),
                   id.range(of:"^ca-app-pub-[0-9]+/[0-9]+$",options:.regularExpression) != nil else { continue }
-            return (id, Double(number(placement["displayInterval"]) ?? 0) * 60)
+            let minutes = number(placement["displayInterval"]) ?? 0
+            let interval = type == 3 && minutes == 0 ? 2 : minutes
+            return (id, Double(interval) * 60)
         }
         return nil
     }
+    private func eligible(_ type: Int) -> (id: String, interval: Double)? {
+        guard ready, !changingPrivacy, consentChecked, ConsentInformation.shared.canRequestAds else { return nil }
+        return placement(type)
+    }
     private func available(_ type: Int) -> String? {
-        guard let desk, ready, !changingPrivacy, consentChecked,
-              ConsentInformation.shared.canRequestAds, let slot = placement(type) else { return nil }
+        guard let desk, let slot = eligible(type) else { return nil }
         let previous = UserDefaults.standard.double(forKey:desk.key+".lastAd.\(type)")
         if type != 5 && Date().timeIntervalSince1970-previous < slot.interval { return nil }
         return slot.id
@@ -43,13 +57,11 @@ import UIKit
         guard let desk else { return false }
         return !presenting && !loading && available(5) != nil && desk.limits.reward > 0 && desk.record.rewards.count < desk.limits.count
     }
-    var canOfferInterstitial: Bool {
-        desk?.record.pendingAd == true && !presenting && !loading && available(3) != nil
-    }
     func prepare() async {
         guard let desk, desk.online, !changingPrivacy else { return }
+        discardInterstitial()
         changingPrivacy = true
-        defer { changingPrivacy = false }
+        defer { changingPrivacy = false; preloadInterstitial() }
         ready = false
         consentChecked = false
         do {
@@ -63,6 +75,7 @@ import UIKit
         await refreshEligibility()
     }
     func refreshEligibility() async {
+        defer { if !changingPrivacy { preloadInterstitial() } }
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
         // Keep privacy choices available even when there is no eligible placement.
         guard let desk, consentChecked, [1, 3, 5].contains(where: { placement($0) != nil }),
@@ -84,18 +97,75 @@ import UIKit
     }
     func privacy() async {
         guard !changingPrivacy, !presenting, !loading, let controller = account?.presenter else { return }
+        discardInterstitial()
         changingPrivacy = true
-        defer { changingPrivacy = false }
+        defer { changingPrivacy = false; preloadInterstitial() }
         do { try await ConsentForm.presentPrivacyOptionsForm(from:controller) }
         catch { desk?.report(error) }
         await refreshEligibility()
     }
-    func queueInterstitial() {
-        guard let desk, desk.member == false, available(3) != nil else { return }
-        desk.record.pendingAd = true
+    func discardInterstitial() {
+        preload?.cancel()
+        preload = nil
+        cached = nil
+        interstitialUnit = nil
+        retryAfter = .distantPast
+    }
+    func preloadInterstitial() {
+        guard let id = eligible(3)?.id else {
+            discardInterstitial()
+            return
+        }
+        if interstitialUnit != id {
+            discardInterstitial()
+            interstitialUnit = id
+        }
+        if let cached, cached.expires > Date() { return }
+        cached = nil
+        guard preload == nil, Date() >= retryAfter, !(presenting && slot == 3),
+              account?.window?.windowScene?.activationState == .foregroundActive else { return }
+        // Cooldown applies to impressions, not to loading the next ad.
+        preload = Task { @MainActor [weak self] in
+            let item = try? await InterstitialAd.load(with:id,request:Request())
+            guard let self, !Task.isCancelled else { return }
+            self.preload = nil
+            guard self.eligible(3)?.id == id else { return }
+            if let item {
+                self.cached = (item, Date().addingTimeInterval(3600))
+            } else {
+                self.retryAfter = Date().addingTimeInterval(60)
+            }
+        }
+    }
+    func interstitial(_ trigger: InterstitialTrigger) async {
+        guard !presenting, !loading else { return }
+        defer { preloadInterstitial() }
+        guard let desk, let id = available(3), interstitialUnit == id,
+              let cached, cached.expires > Date(),
+              let account, account.desk === desk, !account.deletingAccount,
+              account.launch.code == nil, !desk.billing.busy,
+              !desk.atRoot, desk.covered == (trigger == .videoPlay),
+              let window = account.window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive,
+              let controller = window.rootViewController, controller.presentedViewController == nil,
+              controller.viewIfLoaded?.window === window else { return }
+        // The current operation consumes a ready ad or skips it permanently.
+        self.cached = nil
+        let item = cached.ad
+        do { try item.canPresent(from:controller) } catch { return }
+        slot = 3
+        responseID = item.responseInfo.responseIdentifier
+        ad = item
+        item.fullScreenContentDelegate = self
+        await withCheckedContinuation { continuation in
+            completion = continuation
+            presenting = true
+            desk.changed()
+            item.present(from:controller)
+        }
+        desk.changed()
     }
     func openIfReady() async { await display(1) }
-    func interstitial() async { if canOfferInterstitial { await display(3) } }
     func reward() async { if canReward { await display(5) } }
     private func display(_ kind: Int) async {
         guard let desk, let id = available(kind), !presenting, !loading else { return }
@@ -112,17 +182,6 @@ import UIKit
             slot = kind
             if kind == 1 {
                 let item = try await AppOpenAd.load(with:id,request:Request())
-                responseID = item.responseInfo.responseIdentifier
-                let controller = try presenter()
-                try item.canPresent(from:controller)
-                ad = item
-                item.fullScreenContentDelegate = self
-                await withCheckedContinuation { continuation in
-                    completion = continuation; presenting = true
-                    item.present(from:controller)
-                }
-            } else if kind == 3 {
-                let item = try await InterstitialAd.load(with:id,request:Request())
                 responseID = item.responseInfo.responseIdentifier
                 let controller = try presenter()
                 try item.canPresent(from:controller)
@@ -162,16 +221,16 @@ import UIKit
                          "date":ISO8601DateFormatter().string(from:now)]
         info["responseID"] = responseID
         lastImpression = info
-        if slot == 3 { desk.record.pendingAd = false }
         desk.changed()
     }
-    private func release() {
+    private func release(_ finished: FullScreenPresentingAd) {
+        guard (finished as AnyObject) === ad else { return }
         ad = nil
         responseID = nil
         presenting = false
         completion?.resume()
         completion = nil
     }
-    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) { release() }
-    func ad(_ ad: FullScreenPresentingAd,didFailToPresentFullScreenContentWithError error: Error) { release() }
+    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) { release(ad) }
+    func ad(_ ad: FullScreenPresentingAd,didFailToPresentFullScreenContentWithError error: Error) { release(ad) }
 }

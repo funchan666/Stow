@@ -124,46 +124,19 @@ class _WelcomeState extends State<Welcome> {
               : null,
         ),
         little,
-        if (widget.notice != null)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              widget.notice!,
-              style: body.copyWith(color: risk),
-              textAlign: TextAlign.center,
-            ),
+        // Reserve one line so the centered buttons stay put during sign-in.
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            widget.busy ? 'Signing in…' : (widget.notice ?? ''),
+            style: body.copyWith(color: widget.busy ? muted : risk),
+            textAlign: TextAlign.center,
           ),
+        ),
         if (widget.retry)
           link(
             'Try signing in again',
             widget.busy ? null : () => appState.login('restore'),
-          ),
-        if (widget.busy)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Center(
-              child: Semantics(
-                liveRegion: true,
-                child: Text('Signing in…', style: body.copyWith(color: muted)),
-              ),
-            ),
-          )
-        else
-          Press(
-            () => appState.login('local'),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    'Use local files',
-                    style: strong.copyWith(color: accent),
-                  ),
-                ),
-                space,
-                arrow(),
-              ],
-            ),
           ),
       ], gap: 0),
     );
@@ -265,15 +238,16 @@ class _SignInButtonsState extends State<_SignInButtons> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final buttons = SizedBox(
-        // Two 48 pt native controls with 12 pt of separation.
-        height: 108,
+        // Two 48 pt touch targets, with 16 pt between the visible faces.
+        height: 104,
         child: UiKitView(viewType: viewType, onPlatformViewCreated: _created),
       );
       // Apple needs 140 pt plus the two 4 pt outer insets.
-      if (box.maxWidth >= 148) return buttons;
+      const minimumWidth = 148.0;
+      if (box.maxWidth >= minimumWidth) return buttons;
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: SizedBox(width: 230, child: buttons),
+        child: SizedBox(width: minimumWidth, child: buttons),
       );
     },
   );

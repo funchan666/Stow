@@ -111,15 +111,6 @@ struct ShareLaunch {
         notice = "Session expired. Reconnect to continue."
         onChange()
     }
-    func offline() {
-        let previous: Credential? = canRestore ? Vault.get("session") : nil
-        desk = Session(credential:nil, owner:previous?.user, newUser:nil)
-    }
-    func leaveDevice() {
-        desk?.stop()
-        desk = nil
-        launch.endSession(reconnecting:true)
-    }
     func revokeIfNeeded() async {
         guard let current = desk, let id = current.api.identity?.apple else { return }
         let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
@@ -142,7 +133,7 @@ struct ShareLaunch {
             UserDefaults.standard.removeObject(forKey:pendingClearKey)
             canRestore = true
             let fresh = registrationFlag(response)
-            let current = Session(credential:account,owner:account.user,newUser:fresh)
+            let current = Session(credential:account,newUser:fresh)
             current.api.onExpired = { [weak self, weak current] in
                 if let current { self?.expire(current) }
             }

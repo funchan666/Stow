@@ -14,7 +14,6 @@ struct Record: Codable {
     var welcome = false
     var firstAccess: Date?
     var remindDay = ""
-    var pendingAd = false
     var tutorial = false
     var videoTutorial: Bool?
     var speed: Float = 1
@@ -99,8 +98,8 @@ struct Limits {
     var record: Record {
         didSet { if let data = try? JSONEncoder().encode(record) { UserDefaults.standard.set(data,forKey:key) } }
     }
-    init(credential: Credential?, owner: String?, newUser: Bool?) {
-        let scope = Setup.namespace + "." + digest(owner.map { "user:" + $0 } ?? "device")
+    init(credential: Credential, newUser: Bool?) {
+        let scope = Setup.namespace + "." + digest("user:" + credential.user)
         key = scope
         let dir = URL.applicationSupportDirectory.appending(path:scope,directoryHint:.isDirectory)
         root = dir
@@ -118,7 +117,6 @@ struct Limits {
         cleaned.reviewBatch = nil
         if deletingAccount {
             cleaned.pendingSaves.removeAll()
-            cleaned.pendingAd = false
             cleaned.rewards.removeAll()
             UserDefaults.standard.removeObject(forKey:key+".shareUrls.v1")
         }
@@ -126,6 +124,7 @@ struct Limits {
     }
     func stop() {
         profileVersion += 1
+        ads.discardInterstitial()
         remote = [:]
         membership = nil
         newUser = nil
@@ -143,7 +142,6 @@ struct Limits {
             if str(value) == nil { membership = .distantPast }
             else { membership = dateValue(value) }
             if newUser == nil { newUser = registrationFlag(profile, firstAccess: record.firstAccess) }
-            if member == true { record.pendingAd = false }
         } catch {
             if generation == profileVersion { membership = nil }
         }
@@ -208,7 +206,7 @@ extension Session {
             "reward":limits.reward, "rewardAvailable":ads.canReward, "privacy":ads.privacyRequired,
             "rewardsExhausted":member == false && limits.count > 0 && record.rewards.count >= limits.count,
             "adBusy":ads.presenting || ads.loading,
-            "pendingAd":ads.canOfferInterstitial, "welcome":record.welcome, "remindDay":record.remindDay,
+            "welcome":record.welcome, "remindDay":record.remindDay,
             "today":String(Int(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)),
             "plusBusy":billing.busy, "pricingBusy":billing.loading,
             "plans":Plan.all.map { plan -> Map in
