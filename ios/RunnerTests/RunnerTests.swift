@@ -113,6 +113,54 @@ final class RunnerTests: XCTestCase {
         XCTAssertNil(shortCode(""))
     }
 
+    func testSchemeWinsBeforeOrAfterLogin() throws {
+        let url = try XCTUnwrap(URL(string:"stow://open?link=A"))
+        var launch = ShareLaunch()
+        XCTAssertTrue(launch.open(url))
+        launch.signedIn(["shortLink":"B"])
+        XCTAssertEqual(launch.code,"A")
+        launch.shown(launch.id)
+        launch.signedIn(["shortlink":"B"])
+        XCTAssertNil(launch.code)
+
+        launch.endSession()
+        launch.signedIn(["shortLink":NSNull(), "shortlink":"B"])
+        XCTAssertEqual(launch.code,"B")
+        let fallback = launch.id
+        XCTAssertTrue(launch.open(url))
+        launch.shown(fallback)
+        XCTAssertEqual(launch.code,"A")
+    }
+
+    func testEveryOpenHasItsOwnDeliveryAndOnlyTheLatestCanBeCleared() throws {
+        let url = try XCTUnwrap(URL(string:"stow://open?link=A"))
+        var launch = ShareLaunch()
+        launch.signedIn([:])
+        XCTAssertNil(launch.code)
+        XCTAssertTrue(launch.open(url))
+        let first = launch.id
+        launch.shown(first)
+        XCTAssertTrue(launch.open(url))
+        XCTAssertNotEqual(launch.id,first)
+        launch.shown(first)
+        XCTAssertEqual(launch.code,"A")
+        XCTAssertTrue(launch.open(try XCTUnwrap(URL(string:"stow://open?link=C"))))
+        XCTAssertEqual(launch.code,"C")
+        launch.endSession()
+        XCTAssertNil(launch.code)
+    }
+
+    func testInvalidOrUnrelatedCallbacksDoNotClaimLoginFallback() throws {
+        var launch = ShareLaunch()
+        for raw in ["stow://open?link=", "stow://open?link=..", "stow://other?link=A",
+                    "other://open?link=A", "stow://open?link=%2Fprivate"] {
+            let url = try XCTUnwrap(URL(string:raw))
+            XCTAssertFalse(launch.open(url))
+        }
+        launch.signedIn(["shortLink":"B"])
+        XCTAssertEqual(launch.code,"B")
+    }
+
     func testInvalidUploadQuotaIsNotUnlimited() {
         let limits = Limits(["quotaConfig":["uploadMaxBytes":-1, "activeLinkLimit":0]])
         XCTAssertEqual(limits.file,0)

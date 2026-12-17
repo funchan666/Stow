@@ -52,7 +52,7 @@ struct RatingHistory {
     }
 
     private func requestRating(_ desk: Session) {
-        guard ratings.canRequest(version:Setup.version),
+        guard account.launch.code == nil, ratings.canRequest(version:Setup.version),
               !account.busy, !account.deletingAccount, !desk.covered,
               !desk.billing.busy, !desk.ads.presenting, !desk.ads.loading,
               !desk.ads.canOfferInterstitial,
@@ -72,7 +72,7 @@ struct RatingHistory {
             guard let self else { return }
             self.emit("account", self.accountState())
         }
-        account.onLink = { [weak self] code in self?.emit("link",code) }
+        account.onLink = { [weak self] in self?.deliverLink() }
         channel.setMethodCallHandler { [weak self] call, result in
             Task { @MainActor in
                 guard let self else { result(FlutterMethodNotImplemented); return }
@@ -88,6 +88,16 @@ struct RatingHistory {
         }
     }
     func emit(_ name: String,_ value: Any) { channel?.invokeMethod(name,arguments:value) }
+
+    private var pendingLink: Map? {
+        guard let code = account.launch.code else { return nil }
+        return ["id":account.launch.id, "code":code, "session":account.desk?.id ?? ""]
+    }
+
+    func deliverLink() {
+        if let link = pendingLink { emit("link",link) }
+    }
+
     func layout(_ value: Map) {
         if NSDictionary(dictionary:geometry).isEqual(to:value) { return }
         geometry = value
@@ -96,6 +106,8 @@ struct RatingHistory {
 
     private func accountState() -> Map {
         var data: Map = ["retry":account.canRestore,"version":Setup.version,"layout":geometry]
+        // The initial URL can predate the Flutter channel or the authenticated workspace.
+        data["link"] = pendingLink
         data["notice"] = account.notice
         for key in Setup.policyKeys {
             data[key] = secure(Setup.value(key))?.absoluteString
@@ -142,6 +154,15 @@ struct RatingHistory {
             return vc
         }
         switch method {
+        case "linkShown":
+            guard let id = args["id"] as? Int else { throw Issue.invalid }
+            guard account.launch.id == id else { return true }
+            guard let window = account.window,
+                  window.windowScene?.activationState == .foregroundActive,
+                  let root = window.rootViewController, root.presentedViewController == nil,
+                  !desk.ads.presenting, !desk.billing.busy else { return false }
+            account.launch.shown(id)
+            return true
         case "deleteAccount":
             try await account.deleteAccount(desk)
             return accountState()
@@ -153,6 +174,8 @@ struct RatingHistory {
         case "pause": return media?.pause(tag:str(args["tag"]))
         case "workspace":
             let workspace = try desk.readWorkspace()
+            // An open can arrive between the login reply and Dart adopting its session.
+            deliverLink()
             ratings.openedWorkspace()
             return workspace
         case "canRateApp": return await hasRatingLink()

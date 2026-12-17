@@ -103,7 +103,7 @@ import UIKit
         defer { loading = false }
         func presenter() throws -> UIViewController {
             guard let vc = account?.presenter, available(kind) == id, !desk.covered,
-                  !desk.billing.busy, kind == 5 || desk.atRoot,
+                  !desk.billing.busy, kind == 5 || (desk.atRoot && account?.launch.code == nil),
                   kind != 1 || Date().timeIntervalSince(desk.clock) < 4 else { throw CancellationError() }
             return vc
         }

@@ -53,7 +53,12 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   bool boot = true, busy = false;
   Desk? prompting;
   Desk? deleting;
-  String? notice, pending, toast;
+  String? notice, toast;
+  ({int id, String code})? pending;
+  int _lastLink = 0;
+  int? _confirmingLink;
+  bool _dispatchScheduled = false;
+  Timer? _linkRetry;
   Timer? timer;
   Timer? _ratingTimer;
   @override
@@ -70,6 +75,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     channel.setMethodCallHandler(null);
     timer?.cancel();
+    _linkRetry?.cancel();
     _ratingTimer?.cancel();
     desk?.dispose();
     super.dispose();
@@ -78,6 +84,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _ratingTimer?.cancel();
+    if (state == AppLifecycleState.resumed) dispatch();
     final d = desk;
     if (state != AppLifecycleState.resumed ||
         d == null ||
@@ -96,8 +103,7 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       case 'layout':
         layoutInfo.value = mapOf(call.arguments);
       case 'link':
-        pending = code(call.arguments);
-        dispatch();
+        receiveLink(call.arguments);
       case 'message':
         message(call.arguments);
       case 'account':
@@ -207,10 +213,13 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     if (value['layout'] != null) layoutInfo.value = fields(value['layout']);
     final previous = desk;
     if (previous != null) {
-      if (previous.online) pending = null;
       previous.dispose();
       toast = null;
     }
+    _linkRetry?.cancel();
+    _confirmingLink = null;
+    _lastLink = 0;
+    pending = null;
     final profile = value['profile'];
     final current = profile == null ? null : Desk(mapOf(profile), message);
     setState(() {
@@ -221,8 +230,10 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
         routes = _Routes(this);
       }
     });
+    receiveLink(value['link']);
     if (current != null) {
       current.onGuideReady = schedulePrompt;
+      current.addListener(dispatch);
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!current.active) return;
         await current.start(onWorkspace: dispatch);
@@ -231,26 +242,98 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
     }
   }
 
+  void receiveLink(dynamic value) {
+    final row = fields(value);
+    if (row['session'] != (desk?.api.session ?? '')) return;
+    final id = count(row['id']);
+    final link = code(row['code']);
+    if (link == null || id == null || id <= _lastLink) return;
+    _lastLink = id;
+    _ratingTimer?.cancel();
+    _linkRetry?.cancel();
+    pending = (id: id, code: link);
+    if (desk == null) setState(() {});
+    dispatch();
+  }
+
+  // Lifecycle, route and workspace callbacks can occur during a navigator update.
   void dispatch() {
+    if (pending == null || _dispatchScheduled || !mounted) return;
+    _dispatchScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _dispatchScheduled = false;
+      if (mounted) _presentLink();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _presentLink() {
+    final link = pending;
     final d = desk;
-    if (d == null ||
+    final nav = navigation.currentState;
+    final top = routes.top;
+    if (link == null ||
+        _confirmingLink == link.id ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        d == null ||
+        !d.active ||
         d == deleting ||
-        !d.online ||
         !d.workspaceReady ||
-        pending == null ||
-        navigation.currentState == null)
+        d.picking ||
+        d.profile['adBusy'] == true ||
+        d.profile['plusBusy'] == true ||
+        nav == null ||
+        nav.userGestureInProgress ||
+        top is! PageRoute ||
+        !top.isCurrent)
       return;
-    final link = pending!;
-    pending = null;
-    if (d.safety.hidesCode(link)) {
-      message('This share is hidden. Manage it in Privacy & safety.');
+    if (top.animation?.isAnimating == true ||
+        top.secondaryAnimation?.isAnimating == true) {
+      dispatch();
       return;
     }
-    if (routes.top == 'incoming/$link') return;
-    navigation.currentState!.pushAndRemoveUntil(
-      route(Incoming(link), 'incoming/$link'),
-      (r) => r.isFirst,
-    );
+    if (top is! _IncomingRoute || top.code != link.code) {
+      nav.pushAndRemoveUntil(
+        _IncomingRoute(link.code, delivery: link.id),
+        (r) => r.isFirst,
+      );
+      return;
+    }
+    final page = top.pageKey.currentState;
+    if (page == null) {
+      dispatch();
+      return;
+    }
+    if (top.delivery != link.id) {
+      if (page.busy) return;
+      top.delivery = link.id;
+      page.load();
+    }
+    // In local mode the sign-in action still needs the original share.
+    if (!d.online) {
+      pending = null;
+      return;
+    }
+    unawaited(_confirmLink(d, link.id));
+  }
+
+  Future<void> _confirmLink(Desk d, int id) async {
+    _confirmingLink = id;
+    try {
+      final shown = await d.api.call('linkShown', {'id': id});
+      if (!mounted || d != desk || pending?.id != id) return;
+      if (shown == true) {
+        pending = null;
+      } else {
+        // A native sheet can cover Flutter without a route or lifecycle change.
+        _linkRetry?.cancel();
+        _linkRetry = Timer(const Duration(milliseconds: 300), dispatch);
+      }
+    } catch (e) {
+      d.report(e);
+    } finally {
+      if (desk == d && _confirmingLink == id) _confirmingLink = null;
+    }
   }
 
   // A brief quiet period on the result screen. Never queue a request for later.
@@ -323,14 +406,14 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
           }
         }
         final plus = await answer;
-        if (!d.active || plus == null) return;
+        if (!d.active || plus == null || pending != null) return;
         if (guide == Guide.welcome) {
           await d.patch({'welcome': true, 'remindDay': d.profile['today']});
         }
-        if (d.active && plus && !nav.canPop() && d.member == false)
+        if (d.active && pending == null && plus && !nav.canPop() && d.member == false)
           await nav.push(route(const PlusPage(), 'plus'));
       }
-      if (d.active && d.profile['pendingAd'] == true && !nav.canPop()) {
+      if (d.active && pending == null && d.profile['pendingAd'] == true && !nav.canPop()) {
         final choice =
             await menu(nav.overlay!.context, 'Choose how to continue', [
               const Choice(
@@ -341,9 +424,9 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
               ),
               const Choice('ad', 'Continue with an ad', 'Back'),
             ]);
-        if (!d.active || choice == null) return;
+        if (!d.active || choice == null || pending != null) return;
         if (choice == 'plus') await nav.push(route(const PlusPage(), 'plus'));
-        if (d.active && !nav.canPop() && d.member == false)
+        if (d.active && pending == null && !nav.canPop() && d.member == false)
           await d.account('ad');
       }
     } catch (e) {
@@ -432,7 +515,12 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
       home: boot
           ? const Opening()
           : d == null
-          ? Welcome(busy: busy, notice: notice, retry: info['retry'] == true)
+          ? Welcome(
+              busy: busy,
+              notice: notice,
+              shared: pending != null,
+              retry: info['retry'] == true,
+            )
           : const Library(),
     );
   }
@@ -441,11 +529,17 @@ class _AppState extends State<StowApp> with WidgetsBindingObserver {
 class _Routes extends NavigatorObserver {
   _Routes(this.owner);
   final _AppState owner;
-  String? top;
+  Route<dynamic>? top;
+  @override
+  void didStopUserGesture() => owner.dispatch();
+
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    if (owner.routes != this) return;
     owner._ratingTimer?.cancel();
-    top = topRoute.settings.name;
+    top = topRoute;
+    owner.dispatch();
+    final name = topRoute.settings.name;
     final d = owner.desk;
     if (d == null || !d.online || !d.active) return;
     final root = topRoute.isFirst;
@@ -453,7 +547,7 @@ class _Routes extends NavigatorObserver {
       d.run(() async {
         await d.api.call('visibility', {
           'root': root,
-          'covered': top == 'preview' || top == 'offer',
+          'covered': name == 'preview' || name == 'offer',
         });
       }),
     );

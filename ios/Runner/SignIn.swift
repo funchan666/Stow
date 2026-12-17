@@ -2,6 +2,40 @@ import UIKit
 import AuthenticationServices
 import GoogleSignIn
 
+// One delivery per open, even if the same share is opened twice.
+struct ShareLaunch {
+    private(set) var id = 0
+    private(set) var code: String?
+    private var receivedScheme = false
+
+    mutating func open(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "stow", url.host?.lowercased() == "open",
+              url.user == nil, url.password == nil, url.port == nil,
+              let items = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems,
+              let value = shortCode(items.first(where: { $0.name == "link" })?.value) else { return false }
+        receivedScheme = true
+        id += 1
+        code = value
+        return true
+    }
+
+    mutating func signedIn(_ response: Map) {
+        guard !receivedScheme,
+              let value = shortCode(response["shortLink"]) ?? shortCode(response["shortlink"]) else { return }
+        id += 1
+        code = value
+    }
+
+    mutating func shown(_ delivery: Int) {
+        if id == delivery { code = nil }
+    }
+
+    mutating func endSession() {
+        code = nil
+        receivedScheme = false
+    }
+}
+
 @MainActor final class SignIn {
     var desk: Session?
     var busy = false
@@ -11,13 +45,12 @@ import GoogleSignIn
     private(set) var deletingAccount = false
     private var expiredDuringDeletion = false
     private let pendingClearKey = Setup.namespace + ".sessionClearPending"
-    var pending: String?
+    var launch = ShareLaunch()
     weak var window: UIWindow?
     private var attempt = UUID()
     var onChange: () -> Void = {}
-    var onLink: (String) -> Void = { _ in }
+    var onLink: () -> Void = {}
     private var appleFlow: AppleFlow?
-    private var explicit = false
 
     var presenter: UIViewController? {
         var root = window?.rootViewController
@@ -25,17 +58,11 @@ import GoogleSignIn
         return root
     }
     func url(_ url: URL) {
-        if GIDSignIn.sharedInstance.handle(url) { return }
-        guard url.scheme == "stow", url.host == "open",
-              let code = shortCode(URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where: { $0.name == "link" })?.value) else { return }
-        explicit = true
-        pending = code
-        dispatchLink()
-    }
-    func dispatchLink() {
-        guard let desk, desk.online, let pending else { return }
-        self.pending = nil
-        onLink(pending)
+        guard url.scheme?.lowercased() == "stow" else {
+            _ = GIDSignIn.sharedInstance.handle(url)
+            return
+        }
+        if launch.open(url) { onLink() }
     }
     private func clearCredential() {
         // If Keychain is unavailable, never use the old token for silent login.
@@ -49,8 +76,7 @@ import GoogleSignIn
         desk = nil
         GIDSignIn.sharedInstance.signOut()
         clearCredential()
-        pending = nil
-        explicit = false
+        launch.endSession()
         canRestore = false
         busy = false
         boot = false
@@ -79,6 +105,7 @@ import GoogleSignIn
         if deletingAccount { expiredDuringDeletion = true; return }
         current.stop()
         desk = nil
+        launch.endSession()
         notice = "Session expired. Reconnect to continue."
         onChange()
     }
@@ -114,8 +141,7 @@ import GoogleSignIn
                 if let current { self?.expire(current) }
             }
             desk = current
-            if !explicit { pending = shortCode(response["shortLink"] ?? response["shortlink"]) }
-            dispatchLink()
+            launch.signedIn(response)
         } catch {
             guard key == attempt else { return }
             if (error as? Issue)?.denied == true && canRestore {

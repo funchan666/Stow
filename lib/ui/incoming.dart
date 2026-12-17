@@ -9,7 +9,22 @@ void incoming(BuildContext c, String? source) {
     app(c).message('This share is hidden. Manage it in Privacy & safety.');
     return;
   }
-  go(c, Incoming(source), 'incoming/$source');
+  Navigator.of(c).push(_IncomingRoute(source));
+}
+
+class _IncomingRoute extends CupertinoPageRoute<void> {
+  factory _IncomingRoute(String code, {int? delivery}) =>
+      _IncomingRoute._(code, delivery, GlobalKey<_IncomingState>());
+
+  _IncomingRoute._(this.code, this.delivery, this.pageKey)
+    : super(
+        builder: (_) => Incoming(code, key: pageKey),
+        settings: RouteSettings(name: 'incoming/$code'),
+      );
+
+  final String code;
+  final GlobalKey<_IncomingState> pageKey;
+  int? delivery;
 }
 
 class Lookup extends StatefulWidget {
@@ -171,31 +186,35 @@ class _IncomingState extends State<Incoming> {
   List<Entry> get files => d.safety.visible(_items);
   String? issue;
   int target = 0;
+  int _loadVersion = 0;
   final excluded = <String>{};
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) load();
+      if (mounted && _loadVersion == 0) load();
     });
   }
 
   Future<void> load() async {
-    if (busy || !mounted || d.safety.hidesCode(widget.linkCode)) return;
+    if (busy || !mounted || !d.online || d.safety.hidesCode(widget.linkCode)) {
+      return;
+    }
+    final version = ++_loadVersion;
     setState(() {
       loading = true;
       issue = null;
     });
     try {
       final (share, items) = await d.api.incoming(widget.linkCode);
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion || !d.active) return;
       root = share;
       _items = items;
       await d.reload();
     } catch (e) {
-      issue = explain(e);
+      if (mounted && version == _loadVersion) issue = explain(e);
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && version == _loadVersion) setState(() => loading = false);
     }
   }
 
@@ -367,13 +386,30 @@ class _IncomingState extends State<Incoming> {
     } catch (e) {
       d.report(e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        app(context).dispatch();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     d = watch(context);
+    if (!d.online) {
+      return Screen(
+        centered(
+          Empty(
+            'EmptyFind',
+            'Sign in to open this share',
+            'Your local files will stay on this device.',
+            action: 'Back to sign in',
+            tap: app(context).leave,
+          ),
+        ),
+        leading: 'Shared files',
+      );
+    }
     final share = root;
     if (d.safety.hidesCode(widget.linkCode) || (share != null && d.safety.hides(share))) {
       return Screen(centered(hiddenNotice(context)), leading: 'Shared files');

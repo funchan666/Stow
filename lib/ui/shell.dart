@@ -26,10 +26,11 @@ class Welcome extends StatefulWidget {
   const Welcome({
     required this.busy,
     required this.notice,
+    required this.shared,
     required this.retry,
     super.key,
   });
-  final bool busy, retry;
+  final bool busy, retry, shared;
   final String? notice;
   @override
   State<Welcome> createState() => _WelcomeState();
@@ -69,6 +70,15 @@ class _WelcomeState extends State<Welcome> {
     final enabled = agree && !widget.busy;
     return Band(
       child: stackOf([
+        if (widget.shared)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(
+              'Sign in to open the shared files.',
+              style: strong,
+              textAlign: TextAlign.center,
+            ),
+          ),
         inset(
           Press(
             widget.busy ? null : () => setState(() => agree = !agree),

@@ -4,19 +4,25 @@ import UIKit
 @MainActor private var bridge: StowBridge? { (UIApplication.shared.delegate as? AppDelegate)?.bridge }
 
 @MainActor class SceneDelegate: FlutterSceneDelegate {
+    private func receive(_ contexts: Set<UIOpenURLContext>) {
+        guard let account = bridge?.account else { return }
+        account.window = window
+        for context in contexts { account.url(context.url) }
+    }
+
     override func scene(_ scene: UIScene,willConnectTo session: UISceneSession,options options: UIScene.ConnectionOptions) {
         super.scene(scene,willConnectTo:session,options:options)
-        bridge?.account.window = window
-        for context in options.urlContexts { bridge?.account.url(context.url) }
+        receive(options.urlContexts)
     }
 
     override func scene(_ scene: UIScene,openURLContexts contexts: Set<UIOpenURLContext>) {
-        for context in contexts { bridge?.account.url(context.url) }
+        receive(contexts)
     }
 
     override func sceneDidBecomeActive(_ scene: UIScene) {
         super.sceneDidBecomeActive(scene)
         bridge?.account.window = window
+        bridge?.deliverLink()
         Task { @MainActor in
             await bridge?.account.revokeIfNeeded()
             if let session = bridge?.account.desk, session.online {
@@ -31,6 +37,7 @@ final class StowController: FlutterViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         bridge?.account.window = view.window
+        bridge?.deliverLink()
         updateLayout()
     }
     override func viewDidLayoutSubviews() {
