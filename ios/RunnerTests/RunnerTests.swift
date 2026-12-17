@@ -1,4 +1,5 @@
 import XCTest
+import AuthenticationServices
 import PhotosUI
 @testable import Runner
 
@@ -133,6 +134,50 @@ final class RunnerTests: XCTestCase {
         }
         gateway.close()
         XCTAssertThrowsError(try gateway.unpack(success,ok,route:Gateway.logOffRoute))
+    }
+
+    @MainActor func testAppleRestorationConfirmsOnlyMissingAuthorization() async throws {
+        typealias State = ASAuthorizationAppleIDProvider.CredentialState
+        let cases: [([State], Bool?)] = [
+            ([.authorized], nil),
+            ([.notFound, .authorized], nil),
+            ([.notFound, .notFound], true),
+            ([.revoked], true),
+            ([.notFound, .revoked], true),
+            ([.transferred], false)
+        ]
+        for (states, expectedDenial) in cases {
+            var remaining = states[...]
+            var denied: Bool?
+            do {
+                try await AppleAuthorization.verify(retryDelay:.zero) {
+                    guard let state = remaining.popFirst() else {
+                        XCTFail("Unexpected Apple lookup")
+                        throw CancellationError()
+                    }
+                    return state
+                }
+            } catch let issue as Issue {
+                denied = issue.denied
+            }
+            XCTAssertTrue(remaining.isEmpty)
+            XCTAssertEqual(denied, expectedDenial)
+        }
+    }
+
+    @MainActor func testAppleRetryFailureDoesNotInvalidateSavedCredentials() async throws {
+        var calls = 0
+        do {
+            try await AppleAuthorization.verify(retryDelay:.zero) {
+                calls += 1
+                if calls == 1 { return .notFound }
+                throw URLError(.notConnectedToInternet)
+            }
+            XCTFail("An unverified Apple account must not refresh")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+        XCTAssertEqual(calls, 2)
     }
 
     @MainActor func testSignInSeparatesHTTPAndServiceErrorsWithoutEchoingTheResponse() throws {

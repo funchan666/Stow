@@ -38,6 +38,28 @@ struct ShareLaunch {
     }
 }
 
+@MainActor enum AppleAuthorization {
+    // Only a missing relationship gets a second lookup. Never retry a revocation.
+    static func verify(retryDelay: Duration = .milliseconds(750),
+                       lookup: () async throws -> ASAuthorizationAppleIDProvider.CredentialState) async throws {
+        var state = try await lookup()
+        if state == .notFound {
+            try await Task.sleep(for:retryDelay)
+            state = try await lookup()
+        }
+        switch state {
+        case .authorized:
+            return
+        case .revoked:
+            throw Issue("Apple authorization was revoked. Sign in again.",denied:true)
+        case .notFound:
+            throw Issue("Apple couldn’t find this sign-in. Sign in again.",denied:true)
+        default:
+            throw Issue("Couldn’t verify your Apple account. Try again.")
+        }
+    }
+}
+
 @MainActor final class SignIn {
     var desk: Session?
     var busy = false
@@ -53,6 +75,7 @@ struct ShareLaunch {
     var onChange: () -> Void = {}
     var onLink: () -> Void = {}
     private var appleFlow: AppleFlow?
+    private weak var checkingSession: Session?
 
     var presenter: UIViewController? {
         var root = window?.rootViewController
@@ -111,12 +134,36 @@ struct ShareLaunch {
         notice = "Session expired. Reconnect to continue."
         onChange()
     }
+    private func verifyApple(_ id: String) async throws {
+        let key = attempt
+        try await AppleAuthorization.verify {
+            // Flutter can request restoration before the first scene is active.
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named:UIApplication.didBecomeActiveNotification) {
+                    if UIApplication.shared.applicationState == .active { break }
+                }
+            }
+            try Task.checkCancellation()
+            guard key == attempt else { throw CancellationError() }
+            return try await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
+        }
+        guard key == attempt else { throw CancellationError() }
+    }
     func revokeIfNeeded() async {
-        guard let current = desk, let id = current.api.identity?.apple else { return }
-        let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID:id)
-        if desk === current && !deletingAccount && (state == .revoked || state == .notFound) {
+        guard let current = desk, checkingSession !== current,
+              let id = current.api.identity?.apple else { return }
+        checkingSession = current
+        defer { if checkingSession === current { checkingSession = nil } }
+        do {
+            try await verifyApple(id)
+        } catch let issue as Issue where issue.denied {
+            guard desk === current, !deletingAccount else { return }
             signOut(reconnecting:true)
+            notice = issue.description
             onChange()
+        } catch {
+            // A failed lookup is not proof that the user disconnected Apple.
+            return
         }
     }
     private func run(_ task: @escaping @MainActor () async throws -> (Credential,Map)) async {
@@ -212,9 +259,7 @@ struct ShareLaunch {
             }
             guard old.provider == "apple", let apple = old.apple, !apple.isEmpty, let refresh = old.refresh, !refresh.isEmpty
             else { throw Issue("Sign in again.",denied:true) }
-            let state = try await ASAuthorizationAppleIDProvider().credentialState(forUserID:apple)
-            if state == .revoked || state == .notFound { throw Issue("Sign in again with Apple.",denied:true) }
-            guard state == .authorized else { throw Issue("Unable to verify your account.") }
+            try await verifyApple(apple)
             let gate = Gateway()
             defer { gate.close() }
             guard let response = try await gate.call("/app-api/member/auth/refresh-token","POST",["refreshToken":refresh]) as? Map
