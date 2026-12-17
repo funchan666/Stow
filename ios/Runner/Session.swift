@@ -90,6 +90,7 @@ struct Limits {
     var membership: Date?
     var member: Bool? { membership.map { $0 > Date() } }
     var profileVersion = 0
+    private var membershipVersion = 0
     var atRoot = true
     var covered = false
     var changed: () -> Void = {}
@@ -128,6 +129,7 @@ struct Limits {
     }
     func stop() {
         profileVersion += 1
+        membershipVersion += 1
         ads.stop()
         remote = [:]
         membership = nil
@@ -136,33 +138,38 @@ struct Limits {
         api.close()
         billing.stop()
     }
-    @discardableResult
-    func updateProfile(requireRelease: Bool = false) async -> Bool {
-        profileVersion += 1
-        let generation = profileVersion
+    func refreshMembership(notify: Bool = true) async -> Bool {
+        membershipVersion += 1
+        let generation = membershipVersion
         do {
             let profile = try await api.profile()
-            guard generation == profileVersion else { return false }
+            guard generation == membershipVersion else { return online && member != nil }
             let value = profile["rightExpireTime"]
             if str(value) == nil { membership = .distantPast }
             else { membership = dateValue(value) }
             if newUser == nil { newUser = registrationFlag(profile, firstAccess: record.firstAccess) }
             if member == true { ads.finishLaunch("Plus account") }
         } catch {
-            if generation == profileVersion { membership = nil }
+            guard generation == membershipVersion, !Task.isCancelled else { return false }
+            membership = nil
         }
+        if notify { changed() }
+        return member != nil
+    }
+    func updateProfile() async {
+        profileVersion += 1
+        let generation = profileVersion
+        _ = await refreshMembership(notify: false)
+        guard generation == profileVersion else { return }
         do {
             let data = try await api.release()
-            guard generation == profileVersion else { return false }
+            guard generation == profileVersion else { return }
             remote = data
             limits = Limits(data)
-        } catch {
-            if generation == profileVersion && requireRelease { remote = [:] }
-        }
+        } catch {}
         if generation == profileVersion { await ads.refreshEligibility() }
         tick()
         changed()
-        return generation == profileVersion && member != nil && (!requireRelease || !remote.isEmpty)
     }
     var rewardDay: String { String(Int((Date().timeIntervalSince1970 - 14400) / 86400)) }
     func tick() {
@@ -231,6 +238,7 @@ extension Session {
             }
         ]
         state["pricing"] = billing.pricing
+        state["purchaseStage"] = billing.stage?.rawValue
         state["purchaseCompletion"] = billing.completion
         state["status"] = billing.status
         state["base"] = limits.base

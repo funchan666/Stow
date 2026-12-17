@@ -32,7 +32,7 @@ import UIKit
         Task { @MainActor in
             await bridge?.account.revokeIfNeeded()
             if let session = bridge?.account.desk, session.online {
-                await session.billing.recover()
+                session.billing.recover()
                 session.changed()
             }
         }

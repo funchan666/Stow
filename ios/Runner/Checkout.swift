@@ -1,6 +1,7 @@
 import Foundation
 import OSLog
 import StoreKit
+import UIKit
 
 struct Plan: Identifiable {
     let id: String
@@ -25,16 +26,11 @@ struct Plan: Identifiable {
         return !info.subscriptionGroupID.isEmpty && info.subscriptionPeriod.value > 0
     }
 
-    static func samePeriod(_ payment: SKProductSubscriptionPeriod, _ term: Product.SubscriptionPeriod) -> Bool {
-        let count = Int(payment.numberOfUnits)
-        switch (payment.unit, term.unit) {
-        case (.day, .day), (.week, .week), (.month, .month), (.year, .year): return count == term.value
-        case (.day, .week): return count == 7 * term.value
-        case (.week, .day): return count * 7 == term.value
-        case (.month, .year): return count == 12 * term.value
-        case (.year, .month): return count * 12 == term.value
-        default: return false
-        }
+    func matches(_ item: Product, quote: Product) -> Bool {
+        accepts(item) && quote.id == id && item.price == quote.price &&
+        item.priceFormatStyle.currencyCode == quote.priceFormatStyle.currencyCode &&
+        item.subscription?.subscriptionGroupID == quote.subscription?.subscriptionGroupID &&
+        item.subscription?.subscriptionPeriod == quote.subscription?.subscriptionPeriod
     }
 
     static func name(_ product: Product) -> String {
@@ -85,6 +81,18 @@ struct ReceiptBinding: Codable {
         transaction == value || confirmed?.contains(value) == true
     }
 
+    func report(status: String, transaction: String, jws: String, key: String?) throws -> Map {
+        if status == "purchased" {
+            guard !transaction.isEmpty, !jws.isEmpty else { throw Issue.invalid }
+        } else {
+            guard (status == "error" || status == "canceled"), transaction.isEmpty, jws.isEmpty else { throw Issue.invalid }
+        }
+        var fields: Map = ["purchaseID": purchase, "transactionId": transaction,
+                           "verificationData": jws, "status": status, "sandBoxTest": sandbox]
+        if let key = verificationKey ?? key { fields["iosVerifyShareKey"] = key }
+        return fields
+    }
+
     static func resolve(_ orders: [ReceiptBinding], owner: String, product: String, token: UUID?,
                         transaction: String?, original: String?, signedDate: Date?) -> ReceiptBinding? {
         if let token, orders.contains(where: { $0.uuid == token && $0.owner != owner }) { return nil }
@@ -92,8 +100,10 @@ struct ReceiptBinding: Codable {
             guard order.owner == owner, order.product == product, order.sandbox, order.failure == nil else { return false }
             if let previous = order.switchFrom {
                 if transaction == previous { return false }
-                if let original, original != previous { return false }
-                if let signedDate, let requested = order.requested, signedDate < requested { return false }
+                if token != order.uuid {
+                    if let original, original != previous { return false }
+                    if let signedDate, let requested = order.requested, signedDate < requested { return false }
+                }
             }
             return true
         }
@@ -184,81 +194,138 @@ private struct OrderLedger {
                                       transaction: transaction, original: original, signedDate: signedDate)
     }
 
-    func incomplete(product: String, token: UUID?) throws -> ReceiptBinding? {
-        guard let token else { return nil }
-        let order = try all().first(where: { $0.uuid == token }) ?? saved(token: token)
-        guard let order, order.owner == owner, order.product == product, order.sandbox,
-              order.transaction == nil else { return nil }
-        return order
+    func mark(_ value: ReceiptBinding, transaction: String, original: String, confirmed: Bool) throws {
+        var row = try all().first(where: { $0.uuid == value.uuid }) ?? value
+        if let previous = row.switchFrom, previous != original { row.switchFrom = nil }
+        row.original = row.original ?? original
+        row.transaction = row.transaction ?? transaction
+        if confirmed {
+            row.confirmed = (row.confirmed ?? []).union([transaction])
+        }
+        try save(row)
+    }
+}
+
+enum PurchaseStage: String {
+    case checking = "Checking your plan…"
+    case ordering = "Creating your order…"
+    case apple = "Confirm with Apple…"
+    case verifying = "Verifying your purchase…"
+    case refreshing = "Updating your membership…"
+    case restoring = "Restoring purchases…"
+
+    var seconds: Int {
+        switch self {
+        case .checking: return 15
+        case .ordering: return 25
+        case .apple: return 90
+        case .refreshing: return 5
+        case .verifying, .restoring: return 35
+        }
     }
 
-    func canDiscardReplay(_ tx: Transaction, started: Date, token: UUID?) throws -> Bool {
-        guard tx.environment == .sandbox, tx.appBundleID == "im.seex.lobo",
-              tx.purchaseDate < started, let expiry = tx.expirationDate, expiry < started else { return false }
-        if let token, let signedToken = tx.appAccountToken, token != signedToken { return false }
-        if let token, try saved(token: token) != nil { return false }
-        let original = String(tx.originalID)
-        return try !all().contains {
-            $0.uuid == token || $0.knows(String(tx.id)) || $0.original == original || $0.switchFrom == original
+    var timeout: String {
+        switch self {
+        case .checking: return "Couldn’t check your plan in time. Try again."
+        case .ordering: return "The order took too long. Apple payment hasn’t started. Try again."
+        case .apple: return "Apple hasn’t returned a result yet. Restore purchases to check your payment."
+        case .verifying: return "Verification is taking longer than expected. You can restore purchases to check again."
+        case .refreshing: return "Purchase confirmed. Your membership is updating."
+        case .restoring: return "Couldn’t finish restoring purchases. Please try again."
         }
     }
 }
 
-@MainActor private final class PaymentProduct: NSObject, SKProductsRequestDelegate {
-    private var pending: CheckedContinuation<SKProduct, Error>?
-    private var timeout: Task<Void, Never>?
-    private let request: SKProductsRequest
-    private let id: String
+private struct PurchaseProof: Codable {
+    let id: UInt64
+    let originalID: UInt64
+    let productID: String
+    let appAccountToken: UUID?
+    let purchaseDate: Date
+    let jws: String
 
-    init(_ id: String) {
-        self.id = id
-        request = SKProductsRequest(productIdentifiers: [id])
-        super.init()
+    init(_ tx: Transaction, jws: String) {
+        id = tx.id
+        originalID = tx.originalID
+        productID = tx.productID
+        appAccountToken = tx.appAccountToken
+        purchaseDate = tx.purchaseDate
+        self.jws = jws
+    }
+}
+
+@MainActor private enum LaunchReceipts {
+    private static let key = "checkout.pending." + (Bundle.main.bundleIdentifier ?? "")
+
+    static func ids() throws -> Set<UInt64> {
+        try Vault.read(key) ?? []
     }
 
-    func load() async throws -> SKProduct {
-        try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { continuation in
-                pending = continuation
-                request.delegate = self
-                timeout = Task {
-                    do { try await Task.sleep(for: .seconds(45)) } catch { return }
-                    finish(.failure(Issue("The App Store didn’t respond. Check prices again.")))
+    static func load(_ id: UInt64) throws -> PurchaseProof? {
+        try Vault.read(key + "." + String(id))
+    }
+
+    static func save(_ proof: PurchaseProof) throws {
+        guard !proof.jws.isEmpty else { throw Issue.invalid }
+        var pending = try ids()
+        let name = key + "." + String(proof.id)
+        try Vault.save(proof, as: name)
+        if pending.insert(proof.id).inserted {
+            do { try Vault.save(pending, as: key) }
+            catch { Vault.clear(name); throw error }
+        }
+    }
+
+    static func remove(_ id: UInt64) throws {
+        var pending = try ids()
+        guard pending.remove(id) != nil else { return }
+        try Vault.save(pending, as: key)
+        Vault.clear(key + "." + String(id))
+    }
+}
+
+@MainActor final class Checkout {
+    private static var launch: Task<Void, Never>?
+    private static var finished = Set<UInt64>()
+
+    nonisolated static func canFinishAtLaunch(bundle: String, sandbox: Bool, purchased: Date, launched: Date) -> Bool {
+        sandbox && bundle == "im.seex.lobo" && purchased < launched
+    }
+
+    static func startAtLaunch() {
+        guard launch == nil else { return }
+        let launched = Date()
+        launch = Task(priority: .userInitiated) {
+            let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Purchases")
+            var count = 0
+            for await result in Transaction.unfinished {
+                guard case .verified(let tx) = result,
+                      canFinishAtLaunch(bundle: tx.appBundleID, sandbox: tx.environment == .sandbox,
+                                        purchased: tx.purchaseDate, launched: launched),
+                      tx.appBundleID == Bundle.main.bundleIdentifier, tx.productType == .autoRenewable,
+                      tx.ownershipType == .purchased, Plan.all.contains(where: { $0.id == tx.productID }),
+                      !finished.contains(tx.id) else { continue }
+                do {
+                    if tx.revocationDate == nil && !tx.isUpgraded {
+                        try LaunchReceipts.save(PurchaseProof(tx, jws: result.jwsRepresentation))
+                    } else {
+                        try LaunchReceipts.remove(tx.id)
+                    }
+                    await finishOnce(tx)
+                    count += 1
+                } catch {
+                    log.error("Could not retain the signed transaction. Left it unfinished.")
                 }
-                request.start()
             }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.finish(.failure(CancellationError())) }
+            log.notice("Finished \(count, privacy: .public) previous sandbox transactions at launch.")
         }
     }
 
-    private func finish(_ result: Result<SKProduct, Error>) {
-        guard let pending else { return }
-        self.pending = nil
-        timeout?.cancel()
-        timeout = nil
-        request.delegate = nil
-        request.cancel()
-        pending.resume(with: result)
+    private static func finishOnce(_ tx: Transaction) async {
+        guard finished.insert(tx.id).inserted else { return }
+        await tx.finish()
     }
 
-    nonisolated func productsRequest(_ request: SKProductsRequest, didReceive response: SKProductsResponse) {
-        Task { @MainActor in
-            guard let item = response.products.first(where: { $0.productIdentifier == self.id }) else {
-                finish(.failure(Issue("This plan is unavailable in your store.")))
-                return
-            }
-            finish(.success(item))
-        }
-    }
-
-    nonisolated func request(_ request: SKRequest, didFailWithError error: Error) {
-        Task { @MainActor in finish(.failure(error)) }
-    }
-}
-
-@MainActor final class Checkout: NSObject, SKPaymentTransactionObserver {
     private struct Subscription {
         let product: String
         let original: String
@@ -272,106 +339,95 @@ private struct OrderLedger {
         }
     }
 
+    private enum Delivery {
+        case confirmed(UUID)
+        case unlinked
+        case retry
+        case ignored
+    }
+
     private weak var desk: Session?
     private let ledger: OrderLedger
-    private let queue = SKPaymentQueue.default()
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Stow", category: "Purchases")
-    private var observing = false
-    private var started = Date.distantPast
-    private var work: Task<Void, Never>?
-    private var timeout: Task<Void, Never>?
-    private var switchMonitor: Task<Void, Never>?
+    private var observer: Task<Void, Never>?
+    private var storefront: Task<Void, Never>?
+    private var subscriptions: Task<Void, Never>?
+    private var catalog: Task<Void, Never>?
+    private var priceTimer: Task<Void, Never>?
+    private var statusTask: Task<Void, Never>?
+    private var action: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var recovery: Task<Void, Never>?
     private var retry: Task<Void, Never>?
-    private var storeUpdates: Task<Void, Never>?
-    private var finishing = Set<SKPaymentTransaction>()
-    private var unmatched = Set<SKPaymentTransaction>()
-    private var pending: ReceiptBinding?
-    private var awaitingConfirmation: UUID?
-    private var preparing = false
-    private var restoreIssue: String?
-    private var storeID: String?
-    private var catalog = UUID()
+    private var deliveries: [UInt64: Task<Delivery, Never>] = [:]
+    private var reporting = Set<UUID>()
     private var current: [String: Subscription] = [:]
-    private let unlinked = "We couldn’t match this purchase to your Stow account. Check your sign-in and try restoring again."
-    private(set) var restoring = false
+    private var attempt: UUID?
+    private var lastPayment: UUID?
+    private(set) var stage: PurchaseStage?
     private(set) var status: String?
     private(set) var pricing: String?
     private(set) var loading = false
     private(set) var products: [String: Product] = [:]
     private(set) var completion: String?
-    var busy: Bool { preparing || pending != nil || restoring }
+    var busy: Bool { stage != nil }
+    var restoring: Bool { stage == .restoring }
     var held: Set<String> { Set(current.values.map(\.product)) }
     var next: Set<String> { Set(current.values.compactMap(\.next)).subtracting(held) }
 
     init(_ desk: Session) {
         self.desk = desk
         ledger = OrderLedger(owner: desk.key)
-        super.init()
     }
 
     private func publish() {
-        if observing, let desk, desk.online { desk.changed() }
-    }
-
-    @discardableResult
-    private func enqueue(_ action: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
-        let prior = work
-        let job = Task { [weak self] in
-            await prior?.value
-            guard let self, self.observing, self.desk?.online == true, !Task.isCancelled else { return }
-            await action()
-            self.publish()
-        }
-        work = job
-        return job
+        if let desk, desk.online { desk.changed() }
     }
 
     func observe() {
-        guard !observing else { return }
-        started = Date()
-        observing = true
-        queue.add(self)
-        enqueue {
-            for tx in self.queue.transactions { await self.process(tx, startup: true) }
-            await self.resumeLedger()
-        }
-        storeUpdates = Task { [weak self] in
-            for await _ in Storefront.updates {
-                guard !Task.isCancelled else { return }
-                await self?.prices()
+        guard observer == nil else { return }
+        Self.startAtLaunch()
+        observer = Task { [weak self] in
+            for await result in Transaction.updates {
+                guard let self, !Task.isCancelled else { return }
+                await self.receive(result)
             }
         }
+        storefront = Task { [weak self] in
+            for await _ in Storefront.updates {
+                guard let self, !Task.isCancelled else { return }
+                self.products = [:]
+                self.current = [:]
+                self.prices()
+            }
+        }
+        subscriptions = Task { [weak self] in
+            for await _ in Product.SubscriptionInfo.Status.updates {
+                guard let self, !Task.isCancelled else { return }
+                self.refreshPlans()
+            }
+        }
+        recover()
     }
 
     func stop() {
-        if observing { queue.remove(self) }
-        observing = false
-        catalog = UUID()
-        storeUpdates?.cancel()
-        work?.cancel()
-        retry?.cancel()
-        endPayment()
-        awaitingConfirmation = nil
-        restoring = false
-        unmatched.removeAll()
-        finishing.removeAll()
+        for task in [observer, storefront, subscriptions, catalog, priceTimer, statusTask, action, timer, recovery, retry] {
+            task?.cancel()
+        }
+        observer = nil
+        for task in deliveries.values { task.cancel() }
+        deliveries.removeAll()
+        attempt = nil
+        lastPayment = nil
+        stage = nil
+        loading = false
     }
 
-    func recover() async {
-        guard observing, !busy else { return }
-        await enqueue {
-            for tx in self.queue.transactions { await self.process(tx) }
-            await self.resumeLedger()
-        }.value
-    }
-
-    private func subscription(_ product: Product) async throws -> Subscription? {
-        guard let info = product.subscription else { throw Issue.invalid }
-        for item in try await info.status where item.state == .subscribed || item.state == .inGracePeriod {
-            guard case .verified(let tx) = item.transaction, case .verified(let renewal) = item.renewalInfo else {
-                throw Issue("Apple couldn’t confirm your current subscription.")
-            }
-            guard tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
+    private func subscription(_ item: Product) async throws -> Subscription? {
+        guard let info = item.subscription else { return nil }
+        for state in try await info.status where state.state == .subscribed || state.state == .inGracePeriod {
+            guard case .verified(let tx) = state.transaction, case .verified(let renewal) = state.renewalInfo,
+                  tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
                   !tx.isUpgraded, tx.revocationDate == nil, tx.ownershipType == .purchased else { continue }
             return Subscription(product: tx.productID, original: String(tx.originalID),
                                 next: renewal.willAutoRenew ? renewal.autoRenewPreference : nil,
@@ -380,517 +436,433 @@ private struct OrderLedger {
         return nil
     }
 
-    func prices() async {
-        guard let desk, desk.online else { return }
-        let request = UUID()
-        catalog = request
+    private func refreshPlans() {
+        statusTask?.cancel()
+        statusTask = Task { [weak self] in
+            guard let self else { return }
+            var groups = Set<String>()
+            for item in products.values {
+                guard let group = item.subscription?.subscriptionGroupID, groups.insert(group).inserted else { continue }
+                do {
+                    let plan = try await subscription(item)
+                    guard !Task.isCancelled else { return }
+                    current[group] = plan
+                    publish()
+                } catch { continue }
+            }
+        }
+    }
+
+    func prices() {
+        guard desk?.online == true else { return }
+        catalog?.cancel()
+        priceTimer?.cancel()
         loading = true
         pricing = nil
         publish()
-        defer {
-            if catalog == request {
-                loading = false
-                publish()
+        priceTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            guard let self, self.loading else { return }
+            catalog?.cancel()
+            loading = false
+            pricing = "App Store prices are taking longer than expected. Please try again."
+            publish()
+        }
+        catalog = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let ids = Plan.all.map(\.id)
+                guard !ids.contains(""), Set(ids).count == ids.count else { throw Issue.invalid }
+                let items = try await Product.products(for: ids)
+                guard !Task.isCancelled else { return }
+                var found: [String: Product] = [:]
+                for plan in Plan.all { found[plan.id] = items.first(where: plan.accepts) }
+                products = found
+                if found.isEmpty { pricing = "App Store prices are unavailable. Check again before subscribing." }
+                else if found.count < ids.count { pricing = "Only plans with a local App Store price are available." }
+                refreshPlans()
+            } catch {
+                guard !Task.isCancelled else { return }
+                products = [:]
+                pricing = "Local prices could not be confirmed. Please try again."
             }
+            priceTimer?.cancel()
+            loading = false
+            publish()
         }
-        do {
-            let ids = Plan.all.map(\.id)
-            guard !ids.contains(""), Set(ids).count == ids.count else { throw Issue.invalid }
-            let store = await Storefront.current?.id
-            let items = try await Product.products(for: ids)
-            var found: [String: Product] = [:], plans: [String: Subscription] = [:]
-            var groups = Set<String>()
-            for plan in Plan.all {
-                guard let item = items.first(where: plan.accepts), let group = item.subscription?.subscriptionGroupID else { continue }
-                found[item.id] = item
-                if groups.insert(group).inserted { plans[group] = try await subscription(item) }
+    }
+
+    private func advance(_ id: UUID, to step: PurchaseStage) {
+        guard attempt == id else { return }
+        stage = step
+        timer?.cancel()
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(step.seconds)) } catch { return }
+            guard let self, self.attempt == id, self.stage == step else { return }
+            if step == .refreshing {
+                complete(id, step.timeout)
+                return
             }
-            try desk.api.check()
-            guard request == catalog else { return }
-            products = found
-            storeID = store
-            current = plans
-            if found.isEmpty { pricing = "App Store prices are unavailable. Check again before subscribing." }
-            else if found.count < ids.count { pricing = "Only plans with a local App Store price are available." }
-        } catch {
-            guard request == catalog, !Task.isCancelled else { return }
-            products = [:]
-            storeID = nil
-            pricing = "Local prices could not be confirmed. Please try again."
+            if step == .checking || step == .ordering || step == .restoring { action?.cancel() }
+            log.error("Checkout timed out: \(step.rawValue, privacy: .public)")
+            end(id, step.timeout)
         }
+        log.notice("Checkout: \(step.rawValue, privacy: .public)")
+        publish()
     }
 
-    private func endPayment() {
-        pending = nil
-        switchMonitor?.cancel()
-        switchMonitor = nil
-        timeout?.cancel()
-        timeout = nil
+    private func end(_ id: UUID, _ message: String? = nil) {
+        guard attempt == id else { return }
+        timer?.cancel()
+        attempt = nil
+        action = nil
+        stage = nil
+        status = message
+        publish()
     }
 
-    private func startTimeout() {
-        timeout?.cancel()
-        timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(300)) } catch { return }
-            guard let self, self.observing else { return }
-            self.endPayment()
-            self.restoring = false
-            self.status = "Still waiting for Apple. Restore purchases to check again."
-            self.publish()
-        }
-    }
-
-    private func complete(_ message: String) {
-        endPayment()
-        awaitingConfirmation = nil
-        status = nil
+    private func complete(_ id: UUID, _ message: String) {
+        guard lastPayment == id, desk?.online == true else { return }
+        lastPayment = nil
         completion = UUID().uuidString
         desk?.message(message)
-        publish()
+        if attempt == id { end(id) }
+        else if attempt == nil { status = nil; publish() }
     }
 
-    private func monitor(_ order: ReceiptBinding, product: Product, group: String) {
-        guard let original = order.switchFrom else { return }
-        switchMonitor?.cancel()
-        switchMonitor = Task { [weak self] in
-            var delay = 2
-            while !Task.isCancelled {
-                guard let self, self.observing, self.pending?.uuid == order.uuid else { return }
-                if let plan = try? await self.subscription(product), !Task.isCancelled,
-                   self.pending?.uuid == order.uuid, plan.original == original,
-                   plan.product != order.product, plan.next == order.product {
-                    self.current[group] = plan
-                    self.complete(plan.changeMessage)
-                    return
-                }
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                delay = min(15, delay * 2)
-            }
+    func buy(_ plan: Plan, price: String?, period: String?, in scene: UIWindowScene) {
+        guard desk?.online == true, !busy else { return }
+        guard let quote = products[plan.id], price == quote.displayPrice, period == Plan.period(quote) else {
+            status = "Check the latest price and billing period before subscribing."
+            prices()
+            return
+        }
+        observe()
+        let id = UUID()
+        attempt = id
+        lastPayment = nil
+        status = nil
+        advance(id, to: .checking)
+        action = Task { [weak self] in
+            await self?.purchase(id, plan: plan, quote: quote, scene: scene)
         }
     }
 
-    private func storeUnchanged(_ request: UUID) async -> Bool {
-        let id = await Storefront.current?.id
-        guard request == catalog else { return false }
-        guard let storeID, let id else { return true }
-        return storeID == id
-    }
-
-    func buy(_ plan: Plan) async {
-        guard let desk, desk.online, !busy, !loading, let item = products[plan.id],
-              let group = item.subscription?.subscriptionGroupID else { return }
-        if !observing { observe() }
-        preparing = true
-        status = nil
-        awaitingConfirmation = nil
-        let request = catalog
-        let previous = current[group]?.original
-        publish()
-        defer { preparing = false; publish() }
+    private func purchase(_ id: UUID, plan: Plan, quote: Product, scene: UIWindowScene) async {
+        guard let desk, attempt == id else { return }
+        var submitted: ReceiptBinding?
         do {
-            guard plan.accepts(item), !Setup.package.isEmpty, !plan.orderValue.isEmpty else { throw Issue.invalid }
-            guard SKPaymentQueue.canMakePayments() else { throw Issue("Purchases are unavailable on this device.") }
-            guard case .verified(let app) = try await AppTransaction.shared,
-                  app.environment == .sandbox, app.bundleID == Bundle.main.bundleIdentifier else {
-                throw Issue("Purchases require the App Store sandbox in this build.")
-            }
-            if await handleExisting(plan.id) { return }
-            let product = try await PaymentProduct(plan.id).load()
-            guard product.price.decimalValue == item.price,
-                  product.priceLocale.currency?.identifier == item.priceFormatStyle.currencyCode,
-                  let period = product.subscriptionPeriod,
-                  let term = item.subscription?.subscriptionPeriod,
-                  Plan.samePeriod(period, term) else {
-                await prices()
-                throw Issue("Your price changed. Review the new price first.")
-            }
-            guard await desk.updateProfile(requireRelease: true) else {
-                throw Issue("Refresh your account before purchasing.")
-            }
             try desk.api.check()
-            if let stop = desk.remote["NB01"], !(stop is NSNull) {
-                guard let n = stop as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID(), !n.boolValue else {
-                    throw Issue("New subscriptions are paused. You can still restore purchases.")
-                }
+            guard AppStore.canMakePayments else { throw Issue("Purchases are unavailable on this device.") }
+            guard !plan.orderValue.isEmpty, !Setup.package.isEmpty else { throw Issue.invalid }
+            refreshPlans()
+            async let catalog = Product.products(for: [plan.id])
+            async let release = desk.api.release()
+            async let app = AppTransaction.shared
+            if desk.member == nil { Task { _ = await desk.refreshMembership() } }
+            let (items, configuration, installation) = try await (catalog, release, app)
+            try desk.api.check()
+            guard attempt == id else { return }
+            guard case .verified(let verified) = installation,
+                  verified.environment == .sandbox, verified.bundleID == Bundle.main.bundleIdentifier else {
+                throw Issue("This build only supports App Store sandbox purchases.")
             }
-            let active = try await subscription(item)
-            if let previous, let active, active.original != previous {
-                throw Issue("Your subscription changed. Check prices again.")
+            guard let item = items.first(where: plan.accepts), plan.matches(item, quote: quote),
+                  let group = item.subscription?.subscriptionGroupID else {
+                prices()
+                throw Issue("Your App Store price or plan changed. Check the latest details.")
             }
-            current[group] = active
+            if let flag = configuration["NB01"], !(flag is NSNull) {
+                guard let value = flag as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { throw Issue.invalid }
+                if value.boolValue { throw Issue("New subscriptions are paused. You can still restore purchases.") }
+            }
             guard plan.canSubscribe(held: held, next: next) else {
                 throw Issue("This plan is already active or scheduled.")
             }
-            _ = try ledger.all()
-            if await handleExisting(plan.id) { return }
-            guard await storeUnchanged(request) else {
-                throw Issue("Your store changed. Check prices again.")
-            }
-            try desk.api.check()
-            let fields: Map = ["rightsName": item.id, "price": product.price.stringValue, "usdPrice": plan.orderValue,
-                               "packageName": Setup.package, "versionCode": Setup.version, "payType": "1", "source": "ios"]
-            let key = str((desk.remote["ios"] as? Map)?["iosVerifyShareKey"])
+            let fields: Map = ["rightsName": item.id, "price": NSDecimalNumber(decimal: item.price).stringValue,
+                               "usdPrice": plan.orderValue, "packageName": Setup.package, "versionCode": Setup.version,
+                               "payType": "1", "source": "ios"]
+            advance(id, to: .ordering)
             let raw = try await desk.api.call("/app-api/flow/rights-order/buy", "POST", body: fields)
-            guard let number = str(raw) else { throw Issue.invalid }
-            let order = ReceiptBinding(uuid: UUID(), owner: desk.key, product: item.id, purchase: number,
-                                       sandbox: true, switchFrom: active?.original,
-                                       requested: active == nil ? nil : Date(), verificationKey: key)
+            guard let number = str(raw) else { throw Issue("Couldn’t create your order. Please try again.") }
+            let previous = current[group]?.original
+            let order = ReceiptBinding(uuid: id, owner: desk.key, product: item.id, purchase: number,
+                                       sandbox: true, switchFrom: previous, requested: previous == nil ? nil : Date(),
+                                       verificationKey: str((configuration["ios"] as? Map)?["iosVerifyShareKey"]))
+            submitted = order
+            try desk.api.check()
+            guard attempt == id, scene.activationState == .foregroundActive else {
+                throw Issue("Return to Stow to confirm your purchase.")
+            }
             try ledger.save(order)
-            try desk.api.check()
-            if await handleExisting(plan.id) {
-                try await reportUnsubmitted(order)
-                return
+            lastPayment = id
+            advance(id, to: .apple)
+            let result = try await item.purchase(confirmIn: scene, options: [.appAccountToken(id)])
+            submitted = nil
+            switch result {
+            case .userCancelled:
+                if lastPayment == id { lastPayment = nil }
+                reportFailure(order, status: "canceled")
+                end(id, "Purchase canceled.")
+            case .pending:
+                end(id, "Waiting for Apple approval. You don’t need to buy again.")
+            case .success(let verification):
+                advance(id, to: .verifying)
+                await purchased(verification, order: order, item: item, group: group)
+            @unknown default:
+                end(id, "Apple hasn’t confirmed the payment. Restore purchases to check again.")
             }
-            guard await storeUnchanged(request) else {
-                try await reportUnsubmitted(order)
-                throw Issue("Your store changed. Check prices again.")
-            }
-            try desk.api.check()
-            let payment = SKMutablePayment(product: product)
-            payment.applicationUsername = order.uuid.uuidString
-            pending = order
-            startTimeout()
-            log.notice("Order saved. Submitting payment to the App Store.")
-            queue.add(payment)
-            monitor(order, product: item, group: group)
         } catch {
-            status = (error as? Issue)?.description ?? "Purchase could not start. Check your connection and try again."
-            log.error("Purchase setup failed, code \((error as NSError).code, privacy: .public)")
+            let canceled: Bool
+            if case .userCancelled? = error as? StoreKitError { canceled = true } else { canceled = false }
+            if lastPayment == id { lastPayment = nil }
+            if let submitted { reportFailure(submitted, status: canceled ? "canceled" : "error") }
+            guard attempt == id else { return }
+            log.error("Purchase failed at \(self.stage?.rawValue ?? "", privacy: .public), code \((error as NSError).code, privacy: .public)")
+            let fallback: String
+            switch stage {
+            case .checking: fallback = "Couldn’t check your plan. Please try again."
+            case .ordering: fallback = "Couldn’t create your order. Please try again."
+            default: fallback = canceled ? "Purchase canceled." : error.localizedDescription
+            }
+            end(id, (error as? Issue)?.description ?? fallback)
         }
     }
 
-    private func send(_ order: ReceiptBinding, transaction: String, status: String) async throws {
-        guard let desk, desk.online, order.owner == desk.key, order.sandbox else { throw Issue.access }
-        try desk.api.check()
-        let receipt = Bundle.main.appStoreReceiptURL.flatMap { try? Data(contentsOf: $0) }?.base64EncodedString() ?? ""
-        var fields: Map = ["purchaseID": order.purchase, "transactionId": transaction,
-                           "verificationData": receipt, "status": status, "sandBoxTest": order.sandbox]
-        if let key = order.verificationKey ?? str((desk.remote["ios"] as? Map)?["iosVerifyShareKey"]) {
-            fields["iosVerifyShareKey"] = key
+    private func purchased(_ result: VerificationResult<Transaction>, order: ReceiptBinding, item: Product, group: String) async {
+        let id = order.uuid
+        guard case .verified(let tx) = result, accepts(tx) else {
+            end(id, "Apple couldn’t verify this transaction. Restore purchases to check again.")
+            return
         }
-        log.notice("Submitting buySuccess status=\(status, privacy: .public)")
+        refreshPlans()
+        if tx.productID == order.product {
+            let delivery = await deliver(result)
+            if case .confirmed(let uuid) = delivery, uuid == id {
+                await refreshAccess(for: id)
+                return
+            }
+            scheduleRetry()
+        } else {
+            recover()
+        }
+        guard attempt == id else { return }
+        let original = String(tx.originalID)
+        if tx.subscriptionGroupID == group, order.switchFrom == nil || order.switchFrom == original {
+            for delay in [0, 1, 2] {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                guard attempt == id else { return }
+                if let plan = try? await subscription(item), plan.original == original {
+                    current[group] = plan
+                    if plan.product != item.id, plan.next == item.id {
+                        complete(id, plan.changeMessage)
+                        return
+                    }
+                }
+            }
+        }
+        end(id, "Apple returned a transaction we couldn’t confirm for this order. Restore purchases to check again.")
+    }
+
+    private func accepts(_ tx: Transaction) -> Bool {
+        tx.environment == .sandbox && tx.appBundleID == Bundle.main.bundleIdentifier &&
+        tx.productType == .autoRenewable && tx.ownershipType == .purchased &&
+        tx.revocationDate == nil && !tx.isUpgraded && Plan.all.contains { $0.id == tx.productID }
+    }
+
+    private func send(_ order: ReceiptBinding, transaction: String = "", jws: String = "", status: String) async throws {
+        guard let desk, desk.online, desk.key == order.owner, order.sandbox else { throw Issue.access }
+        let key = str((desk.remote["ios"] as? Map)?["iosVerifyShareKey"])
+        let fields = try order.report(status: status, transaction: transaction, jws: jws, key: key)
+        log.notice("Submitting buySuccess: \(status, privacy: .public)")
         _ = try await desk.api.call("/app-api/flow/rights-order/buySuccess", "POST", body: fields)
+        try desk.api.check()
         log.notice("Order callback confirmed.")
     }
 
-    private func reportUnsubmitted(_ order: ReceiptBinding) async throws {
-        var failed = order
-        failed.failure = "error"
-        try ledger.save(failed)
-        try await send(failed, transaction: "", status: "error")
-        try ledger.remove(failed)
-    }
-
-    private func token(_ tx: SKPaymentTransaction) -> UUID? {
-        if tx.transactionState == .restored,
-           let original = tx.original?.payment.applicationUsername.flatMap(UUID.init(uuidString:)) { return original }
-        return tx.payment.applicationUsername.flatMap(UUID.init(uuidString:))
-    }
-
-    private func signedTransaction(_ id: String, product: String) async throws -> Transaction? {
-        for await entry in Transaction.all {
-            guard observing, desk?.online == true, !Task.isCancelled else { throw CancellationError() }
-            guard String(entry.unsafePayloadValue.id) == id else { continue }
-            let tx = try entry.payloadValue
-            guard tx.environment == .sandbox, tx.productID == product, tx.appBundleID == Bundle.main.bundleIdentifier,
-                  tx.ownershipType == .purchased, tx.revocationDate == nil else { throw Issue.invalid }
-            return tx
+    private func reportFailure(_ value: ReceiptBinding, status: String) {
+        guard desk?.online == true, !reporting.contains(value.uuid) else { return }
+        if let rows = try? ledger.all(), rows.contains(where: { $0.uuid == value.uuid && $0.transaction != nil }) { return }
+        reporting.insert(value.uuid)
+        var order = value
+        order.failure = status
+        try? ledger.save(order)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { reporting.remove(order.uuid) }
+            do {
+                try await send(order, status: status)
+                try ledger.remove(order)
+            } catch {
+                log.error("Will retry the order status on recovery.")
+            }
         }
-        return nil
     }
 
-    private func resumeLedger() async {
-        guard let desk, desk.online else { return }
+    private func confirm(_ tx: PurchaseProof) async -> Delivery {
+        guard let desk, desk.online else { return .ignored }
+        let id = String(tx.id)
+        let original = String(tx.originalID)
         do {
-            for order in try ledger.all() {
-                guard let failure = order.failure, !queue.transactions.contains(where: { token($0) == order.uuid }) else { continue }
-                do {
-                    try await send(order, transaction: "", status: failure)
-                    try ledger.remove(order)
-                } catch {
-                    try desk.api.check()
-                    log.error("A previous order status will be retried later.")
-                }
-            }
-            for await entry in Transaction.unfinished {
-                try desk.api.check()
-                guard case .verified(let tx) = entry, tx.environment == .sandbox, tx.appBundleID == Bundle.main.bundleIdentifier,
-                      tx.ownershipType == .purchased, tx.revocationDate == nil, !tx.isUpgraded,
-                      let reference = tx.appAccountToken, pending?.uuid != reference,
-                      Plan.all.contains(where: { $0.id == tx.productID }),
-                      !queue.transactions.contains(where: {
-                          $0.transactionIdentifier == String(tx.id) || token($0) == reference
-                      }) else { continue }
-                let id = String(tx.id)
-                let original = String(tx.originalID)
-                do {
-                    guard var order = try ledger.match(product: tx.productID, token: reference, transaction: id,
-                                                       original: original, signedDate: tx.purchaseDate) else { continue }
-                    try await confirm(&order, id: id, original: original)
-                    try desk.api.check()
-                    await tx.finish()
-                    await desk.updateProfile()
-                } catch {
-                    try desk.api.check()
-                    log.error("An unfinished transaction will be retried later.")
-                }
-            }
-        } catch { log.error("Order recovery is waiting for another attempt.") }
-    }
-
-    private func confirm(_ order: inout ReceiptBinding, id: String, original: String) async throws {
-        guard let desk, desk.online, order.owner == desk.key, !id.isEmpty else { throw Issue.invalid }
-        let flag = desk.key + ".tx." + id
-        if order.confirmed?.contains(id) == true { return }
-        order.transaction = order.transaction ?? id
-        order.original = order.original ?? original
-        if !UserDefaults.standard.bool(forKey: flag) {
-            try ledger.save(order)
-            try await send(order, transaction: id, status: "purchased")
             try desk.api.check()
+            guard let order = try ledger.match(product: tx.productID, token: tx.appAccountToken, transaction: id,
+                                               original: original, signedDate: tx.purchaseDate) else { return .unlinked }
+            let flag = desk.key + ".tx." + id
+            if order.confirmed?.contains(id) != true && !UserDefaults.standard.bool(forKey: flag) {
+                try ledger.mark(order, transaction: id, original: original, confirmed: false)
+                try await send(order, transaction: id, jws: tx.jws, status: "purchased")
+                try ledger.mark(order, transaction: id, original: original, confirmed: true)
+                UserDefaults.standard.set(true, forKey: flag)
+            }
+            return .confirmed(order.uuid)
+        } catch {
+            log.error("Transaction retained for verification, code \((error as NSError).code, privacy: .public)")
+            return .retry
         }
-        order.confirmed = (order.confirmed ?? []).union([id])
-        order.failure = nil
-        try ledger.save(order)
-        UserDefaults.standard.set(true, forKey: flag)
     }
 
-    private func handleExisting(_ product: String) async -> Bool {
-        func relevant(_ tx: SKPaymentTransaction) -> Bool {
-            tx.payment.productIdentifier == product && tx.transactionState != .restored && tx.transactionState != .failed
+    private func submit(_ proof: PurchaseProof) async -> Delivery {
+        guard desk?.online == true, Plan.all.contains(where: { $0.id == proof.productID }) else { return .ignored }
+        if let existing = deliveries[proof.id] { return await existing.value }
+        let task = Task { await self.confirm(proof) }
+        deliveries[proof.id] = task
+        let delivery = await task.value
+        deliveries[proof.id] = nil
+        if case .confirmed = delivery {
+            do { try LaunchReceipts.remove(proof.id) }
+            catch { log.error("Confirmed purchase retained locally for cleanup.") }
         }
-        let matching = queue.transactions.filter(relevant)
-        guard !matching.isEmpty else { return false }
-        var recovered = false
-        await enqueue {
-            for tx in matching {
-                if await self.process(tx, selected: true) { recovered = true }
-            }
-        }.value
-        if recovered { return true }
-        let until = ContinuousClock.now.advanced(by: .seconds(10))
-        while observing, desk?.online == true, !Task.isCancelled {
-            let remaining = queue.transactions.filter {
-                relevant($0) && ($0.transactionState != .purchased || !matching.contains($0) || finishing.contains($0))
-            }
-            if remaining.isEmpty { return false }
-            if remaining.allSatisfy({ finishing.contains($0) }), ContinuousClock.now < until {
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return true }
-                continue
-            }
-            status = "Apple is still processing this plan. Restore purchases to check it."
-            return true
-        }
-        return true
+        return delivery
     }
 
-    private func finish(_ tx: SKPaymentTransaction) {
-        unmatched.remove(tx)
-        if finishing.insert(tx).inserted { queue.finishTransaction(tx) }
+    private func deliver(_ result: VerificationResult<Transaction>, finish: Bool = true) async -> Delivery {
+        guard case .verified(let tx) = result, accepts(tx), desk?.online == true else { return .ignored }
+        let delivery = await submit(PurchaseProof(tx, jws: result.jwsRepresentation))
+        if finish, case .confirmed = delivery { await Self.finishOnce(tx) }
+        return delivery
     }
 
-    private func retryUnmatched() {
-        guard observing, !unmatched.isEmpty, retry == nil else { return }
+    private func refreshAccess(for uuid: UUID?) async {
+        guard let desk, desk.online else { return }
+        if let uuid, attempt == uuid, stage != .refreshing { advance(uuid, to: .refreshing) }
+        let refreshed = await desk.refreshMembership()
+        if let uuid {
+            let active = refreshed && desk.member == true
+            complete(uuid, active ? "Purchase successful. Plus is active." : PurchaseStage.refreshing.timeout)
+        }
+    }
+
+    private func receive(_ result: VerificationResult<Transaction>) async {
+        await Self.launch?.value
+        guard !Task.isCancelled else { return }
+        switch await deliver(result) {
+        case .confirmed(let uuid):
+            refreshPlans()
+            await refreshAccess(for: uuid)
+        case .unlinked, .retry: scheduleRetry()
+        case .ignored: break
+        }
+    }
+
+    private func scheduleRetry() {
+        guard retry == nil, desk?.online == true else { return }
         retry = Task { [weak self] in
             defer { self?.retry = nil }
-            for wait in [2, 6, 15] {
-                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
-                guard let self, self.observing, !self.unmatched.isEmpty else { return }
-                await self.enqueue {
-                    for tx in Array(self.unmatched) { await self.process(tx) }
-                }.value
+            for delay in [2, 6, 15] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, self.desk?.online == true else { return }
+                if !(await scanUnfinished()) { return }
             }
         }
     }
 
-    @discardableResult
-    private func process(_ tx: SKPaymentTransaction, startup: Bool = false, selected: Bool = false) async -> Bool {
-        guard let desk, observing, desk.online, !Task.isCancelled, queue.transactions.contains(tx),
-              !finishing.contains(tx) else { return false }
-        let product = tx.payment.productIdentifier
-        guard Plan.all.contains(where: { $0.id == product }) else { return false }
-        let state = tx.transactionState
-        let reference = token(tx)
-        var foreground = pending?.matches(productID: product, token: reference) == true
-        if state == .purchasing || state == .deferred {
-            if state == .deferred && foreground {
-                status = "Waiting for Apple approval."
-                endPayment()
-            } else if selected {
-                status = "Apple is processing your purchase."
+    private func scanUnfinished() async -> Bool {
+        await Self.launch?.value
+        guard !Task.isCancelled, desk?.online == true else { return false }
+        var retryNeeded = false
+        var changed = false
+        var paid: UUID?
+        func record(_ delivery: Delivery) {
+            switch delivery {
+            case .confirmed(let uuid):
+                changed = true
+                if lastPayment == uuid { paid = uuid }
+            case .unlinked, .retry: retryNeeded = true
+            case .ignored: break
             }
-            return true
         }
-        guard state == .failed || state == .purchased || state == .restored else { return true }
-        let restored = state == .restored ? tx.original?.transactionIdentifier : nil
-        let identifier = restored ?? tx.transactionIdentifier
-        let paid = state != .failed
         do {
-            var link: ReceiptBinding?
-            if paid {
-                link = try ledger.match(product: product, token: reference, transaction: identifier, original: restored)
-            } else {
-                link = try ledger.incomplete(product: product, token: reference)
-                if link == nil && foreground { link = pending }
+            for id in try LaunchReceipts.ids() {
+                guard !Task.isCancelled, desk?.online == true else { return false }
+                guard let proof = try LaunchReceipts.load(id), proof.id == id else { continue }
+                record(await submit(proof))
             }
-            var signed: Transaction?
-            if paid, link == nil, let identifier {
-                signed = try await signedTransaction(identifier, product: product)
-                if let signed, reference == nil || signed.appAccountToken == nil || reference == signed.appAccountToken {
-                    link = try ledger.match(product: product, token: reference ?? signed.appAccountToken,
-                                            transaction: identifier, original: String(signed.originalID),
-                                            signedDate: signed.purchaseDate)
-                }
+        } catch {
+            retryNeeded = true
+            log.error("Could not read the previous sandbox purchases.")
+        }
+        for await result in Transaction.unfinished {
+            guard !Task.isCancelled, desk?.online == true else { return false }
+            if case .verified(let tx) = result, Self.finished.contains(tx.id) { continue }
+            record(await deliver(result))
+        }
+        if changed {
+            refreshPlans()
+            await refreshAccess(for: paid)
+        }
+        return retryNeeded
+    }
+
+    func recover() {
+        guard observer != nil, recovery == nil, desk?.online == true else { return }
+        recovery = Task { [weak self] in
+            guard let self else { return }
+            defer { recovery = nil }
+            if await scanUnfinished() { scheduleRetry() }
+            guard !Task.isCancelled, desk?.online == true else { return }
+            for row in (try? ledger.all()) ?? [] {
+                if let failure = row.failure { reportFailure(row, status: failure) }
             }
-            try desk.api.check()
-            guard observing, queue.transactions.contains(tx) else { return false }
-            guard var order = link else {
-                if !paid { finish(tx); return false }
-                let replay = startup || (tx.transactionDate.map { $0 <= started } == true)
-                if replay, pending == nil, !restoring, let signed,
-                   try ledger.canDiscardReplay(signed, started: started, token: reference ?? signed.appAccountToken) {
-                    finish(tx)
-                    return false
-                }
-                unmatched.insert(tx)
-                retryUnmatched()
-                if restoring {
-                    restoreIssue = unlinked
-                    status = unlinked
-                } else if foreground {
-                    awaitingConfirmation = pending?.uuid
-                    endPayment()
-                    status = "Your purchase is awaiting verification. Restore purchases to check again."
-                }
-                return false
-            }
-            foreground = foreground || pending?.uuid == order.uuid
-            if !paid {
-                let canceled = (tx.error as? SKError)?.code == .paymentCancelled
-                let result = canceled ? "canceled" : "error"
-                order.failure = result
-                try ledger.save(order)
-                try await send(order, transaction: identifier ?? "", status: result)
-                finish(tx)
-                try ledger.remove(order)
-                if foreground {
-                    endPayment()
-                    status = canceled ? "Purchase canceled." : (tx.error?.localizedDescription ?? "Purchase failed. Try again.")
-                }
-                return false
-            }
-            guard let id = identifier, !id.isEmpty else { throw Issue.invalid }
-            let acknowledged = order.confirmed?.contains(id) == true || UserDefaults.standard.bool(forKey: desk.key + ".tx." + id)
-            let original = signed.map { String($0.originalID) } ?? order.switchFrom ?? restored ?? id
-            try await confirm(&order, id: id, original: original)
-            try desk.api.check()
-            finish(tx)
-            if acknowledged && !foreground { return false }
-            await desk.updateProfile()
-            try desk.api.check()
-            let activated = desk.member == true
-            if selected && pending == nil {
-                if !held.contains(product) && !next.contains(product),
-                   let signed = try? await signedTransaction(id, product: product),
-                   let expiry = signed.expirationDate, expiry < Date() { return false }
-                await prices()
-                status = activated ? "Your earlier purchase is active." : "Your earlier purchase was confirmed. Your membership is updating."
-                return true
-            }
-            if state == .purchased && (pending?.uuid == order.uuid || awaitingConfirmation == order.uuid) {
-                var message = activated ? "Purchase successful. Plus is active." : "Purchase confirmed. Your membership is updating."
-                if let item = products[product],
-                   let group = item.subscription?.subscriptionGroupID,
-                   let plan = try? await subscription(item) {
-                    current[group] = plan
-                    if plan.original == order.switchFrom, plan.product != product, plan.next == product {
-                        message = plan.changeMessage
+        }
+    }
+
+    func restore() {
+        guard let desk, desk.online, !busy else { return }
+        observe()
+        let id = UUID()
+        attempt = id
+        lastPayment = nil
+        status = nil
+        advance(id, to: .restoring)
+        action = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await AppStore.sync()
+                try desk.api.check()
+                let needsRetry = await scanUnfinished()
+                var missing = false
+                var failed = false
+                for await result in Transaction.currentEntitlements {
+                    try desk.api.check()
+                    switch await deliver(result, finish: false) {
+                    case .unlinked: missing = true
+                    case .retry: failed = true
+                    case .confirmed, .ignored: continue
                     }
                 }
-                if pending?.uuid == order.uuid || awaitingConfirmation == order.uuid {
-                    complete(message)
-                }
-            }
-            return true
-        } catch {
-            guard observing, desk.online, !Task.isCancelled else { return false }
-            if queue.transactions.contains(tx) && !finishing.contains(tx) {
-                unmatched.insert(tx)
-                retryUnmatched()
-            }
-            let text = (error as? Issue)?.description ?? "Couldn’t confirm the transaction. Restore purchases to retry."
-            if restoring { restoreIssue = text }
-            if foreground || selected || restoring { status = text }
-            if foreground {
-                if paid { awaitingConfirmation = pending?.uuid }
-                endPayment()
-            }
-            log.error("Transaction remains in the payment queue, code \((error as NSError).code, privacy: .public)")
-            return selected
-        }
-    }
-
-    func restore() async {
-        guard let desk, desk.online, !busy else { return }
-        if !observing { observe() }
-        restoring = true
-        awaitingConfirmation = nil
-        restoreIssue = nil
-        status = nil
-        publish()
-        await enqueue {
-            await self.resumeLedger()
-            for tx in self.queue.transactions { await self.process(tx) }
-        }.value
-        guard desk.online, observing, restoring else { return }
-        startTimeout()
-        queue.restoreCompletedTransactions()
-    }
-
-    nonisolated func paymentQueue(_ queue: SKPaymentQueue, updatedTransactions transactions: [SKPaymentTransaction]) {
-        Task { @MainActor in
-            guard observing else { return }
-            enqueue {
-                for tx in transactions { await self.process(tx) }
-            }
-        }
-    }
-
-    nonisolated func paymentQueue(_ queue: SKPaymentQueue, removedTransactions transactions: [SKPaymentTransaction]) {
-        Task { @MainActor in
-            for tx in transactions {
-                finishing.remove(tx)
-                unmatched.remove(tx)
-            }
-        }
-    }
-
-    nonisolated func paymentQueueRestoreCompletedTransactionsFinished(_ queue: SKPaymentQueue) {
-        Task { @MainActor in
-            guard observing else { return }
-            enqueue {
-                guard let desk = self.desk, self.restoring else { return }
-                await desk.updateProfile()
-                await self.prices()
-                guard self.restoring, desk.online else { return }
-                self.timeout?.cancel()
-                self.restoring = false
-                if desk.member == true { self.status = "Plus is active." }
-                else if let problem = self.restoreIssue { self.status = problem }
-                else if desk.member == nil { self.status = "Could not check your account. Try restoring again." }
-                else { self.status = "No active subscription was found." }
-            }
-        }
-    }
-
-    nonisolated func paymentQueue(_ queue: SKPaymentQueue, restoreCompletedTransactionsFailedWithError error: Error) {
-        Task { @MainActor in
-            guard observing else { return }
-            enqueue {
-                guard self.restoring else { return }
-                self.timeout?.cancel()
-                self.restoring = false
-                self.status = error.localizedDescription
+                if needsRetry || missing || failed { scheduleRetry() }
+                let refreshed = await desk.refreshMembership()
+                guard attempt == id else { return }
+                prices()
+                if !refreshed { end(id, "Couldn’t check your Stow account. Try restoring again.") }
+                else if desk.member == true { end(id, "Plus is active.") }
+                else if failed { end(id, "Couldn’t verify your subscription. Please try restoring again.") }
+                else if missing { end(id, "Apple shows a subscription that isn’t linked to this Stow account.") }
+                else { end(id, "No active subscription was found.") }
+            } catch StoreKitError.userCancelled {
+                end(id, "Restore canceled.")
+            } catch {
+                end(id, "Couldn’t restore purchases. Check your connection and try again.")
             }
         }
     }

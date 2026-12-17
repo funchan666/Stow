@@ -284,16 +284,17 @@ struct RatingHistory {
             }
             await desk.ads.interstitial(trigger)
             return nil
-        case "prices": await desk.billing.prices()
+        case "prices": desk.billing.prices()
         case "purchase":
             guard let plan = Plan.all.first(where:{ $0.id == str(args["id"]) }) else { throw Issue.invalid }
-            await desk.billing.buy(plan)
-        case "recover": await desk.billing.restore()
+            guard let scene = account.window?.windowScene else { throw Issue("Return to Stow to confirm your purchase.") }
+            desk.billing.buy(plan, price:str(args["price"]), period:str(args["period"]), in:scene)
+        case "recover": desk.billing.restore()
         case "manage":
             guard let scene = account.window?.windowScene else { throw Issue.invalid }
             try await AppStore.showManageSubscriptions(in:scene)
-            await desk.billing.prices()
-            await desk.updateProfile()
+            desk.billing.prices()
+            _ = await desk.refreshMembership()
         default: return FlutterMethodNotImplemented
         }
         try desk.api.check()

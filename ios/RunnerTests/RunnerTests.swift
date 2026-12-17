@@ -4,6 +4,19 @@ import PhotosUI
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
+    func testLaunchFinishesOnlyEarlierSandboxTransactionsFromTheTestBundle() {
+        let launch = Date(timeIntervalSince1970:1_700_000_000)
+        func eligible(_ date: Date, bundle: String = "im.seex.lobo", sandbox: Bool = true) -> Bool {
+            Checkout.canFinishAtLaunch(bundle:bundle, sandbox:sandbox, purchased:date, launched:launch)
+        }
+        let old = launch.addingTimeInterval(-1)
+        XCTAssertTrue(eligible(old))
+        XCTAssertFalse(eligible(launch))
+        XCTAssertFalse(eligible(launch.addingTimeInterval(1)))
+        XCTAssertFalse(eligible(old, sandbox:false))
+        XCTAssertFalse(eligible(old, bundle:"io.velmori.stow"))
+    }
+
     func testSwitchingFromWeeklyToMonthlyDoesNotRequireManagingSubscriptions() {
         let plan = Plan(id:"monthly",orderValue:"",title:"Monthly")
         XCTAssertTrue(plan.canSubscribe(held:[],next:[]))
@@ -52,6 +65,28 @@ final class RunnerTests: XCTestCase {
         XCTAssertFalse(binding.matches(productID:"monthly",token:nil))
         XCTAssertFalse(binding.matches(productID:"monthly",token:UUID()))
         XCTAssertTrue(binding.matches(productID:"monthly",token:token))
+    }
+
+    func testStoreKitConfirmationKeepsTheSignedTransactionAndOriginalOrder() throws {
+        let order = ReceiptBinding(uuid:UUID(), owner:"user", product:"monthly", purchase:"order-1",
+                                   sandbox:true, switchFrom:"100", verificationKey:"initial")
+        let proof = "header.payload.signature"
+        let fields = try order.report(status:"purchased", transaction:"102", jws:proof, key:"later")
+        XCTAssertEqual(fields["purchaseID"] as? String, "order-1")
+        XCTAssertEqual(fields["transactionId"] as? String, "102")
+        XCTAssertEqual(fields["verificationData"] as? String, proof)
+        XCTAssertEqual(fields["status"] as? String, "purchased")
+        XCTAssertEqual(fields["sandBoxTest"] as? Bool, true)
+        XCTAssertEqual(fields["iosVerifyShareKey"] as? String, "initial")
+        XCTAssertThrowsError(try order.report(status:"purchased", transaction:"102", jws:"", key:nil))
+        XCTAssertThrowsError(try order.report(status:"purchased", transaction:"", jws:proof, key:nil))
+        XCTAssertThrowsError(try order.report(status:"pending", transaction:"", jws:"", key:nil))
+        for value in ["error","canceled"] {
+            let failure = try order.report(status:value, transaction:"", jws:"", key:nil)
+            XCTAssertEqual(failure["verificationData"] as? String, "")
+            XCTAssertEqual(failure["transactionId"] as? String, "")
+            XCTAssertThrowsError(try order.report(status:value, transaction:"102", jws:proof, key:nil))
+        }
     }
 
     func testLegacyPurchaseBindingStillFindsTheOriginalOrder() throws {

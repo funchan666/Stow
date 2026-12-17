@@ -514,7 +514,15 @@ class _PlusPageState extends State<PlusPage> {
       requested = true;
       pending = method;
     });
-    await d.run(() => d.account(method, {'id': quote?.id}));
+    await d.run(
+      () => d.account(method, {
+        if (quote != null) ...{
+          'id': quote.id,
+          'price': quote.price,
+          'period': quote.period,
+        },
+      }),
+    );
     if (mounted) setState(() => pending = null);
   }
 
@@ -530,7 +538,8 @@ class _PlusPageState extends State<PlusPage> {
     }
     final checking =
         !requested || pending == 'prices' || p['pricingBusy'] == true;
-    final busy = checking || pending != null || p['plusBusy'] == true;
+    final processing = pending != null || p['plusBusy'] == true;
+    final busy = checking || processing;
     final plans = rows(p['plans']);
     final priced = plans.map(_pricedPlan).whereType<_Plan>().toList();
     final subscribed = plans.any((p) => p['held'] == true || p['next'] == true);
@@ -550,7 +559,7 @@ class _PlusPageState extends State<PlusPage> {
       'recover' => 'Restoring purchases…',
       _ when p['restoringPurchases'] == true => 'Restoring purchases…',
       _ when p['plusBusy'] == true || pending == 'purchase' =>
-        'Contacting the App Store…',
+        text(p['purchaseStage']) ?? 'Checking your plan…',
       'manage' => 'Opening subscriptions…',
       _ when checking => 'Checking prices…',
       _ when manage => 'Manage subscription',
@@ -593,7 +602,7 @@ class _PlusPageState extends State<PlusPage> {
               if (!manage)
                 link(
                   'Manage subscriptions',
-                  busy ? null : () => perform('manage'),
+                  processing ? null : () => perform('manage'),
                 ),
               Wrap(
                 alignment: WrapAlignment.center,
@@ -617,7 +626,7 @@ class _PlusPageState extends State<PlusPage> {
       ),
       leading: 'Stow Plus',
       actions: [
-        link('Restore purchases', busy ? null : () => perform('recover')),
+        link('Restore purchases', processing ? null : () => perform('recover')),
       ],
       max: 560,
       featured: true,

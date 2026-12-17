@@ -49,6 +49,7 @@ void main() {
     bool rewardAvailable = false,
     List<Map<String, Object>> plans = const [],
     void Function(String)? onPurchase,
+    String? purchaseStage,
   }) async {
     final session = {
       ...profile,
@@ -123,7 +124,13 @@ void main() {
           }
           return session;
         case 'purchase':
+          final quote = plans.singleWhere((p) => p['id'] == args['id']);
+          expect(args['price'], quote['price']);
+          expect(args['period'], quote['period']);
           onPurchase?.call(args['id'] as String);
+          if (purchaseStage != null) {
+            return {...session, 'plusBusy': true, 'purchaseStage': purchaseStage};
+          }
           session['purchaseCompletion'] = 'confirmed';
           return session;
         case 'state':
@@ -931,6 +938,63 @@ void main() {
     expect(find.byType(OfferPage), findsNothing);
     expect(find.byType(Dock), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Plus unlocks after cancellation and ignores repeated taps', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(402, 874);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final orders = <String>[];
+    const plans = [
+      {
+        'id': 'week',
+        'held': true,
+        'name': 'Weekly',
+        'period': 'Every week',
+        'price': '¥15.00',
+      },
+      {
+        'id': 'month',
+        'name': 'Monthly',
+        'period': 'Every month',
+        'price': '¥38.00',
+      },
+    ];
+    await start(
+      tester,
+      plans: plans,
+      onPurchase: orders.add,
+      purchaseStage: 'Confirm with Apple…',
+    );
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Manage plan'));
+    await tester.pumpAndSettle();
+    final switchPlan = find.text('Switch for ¥38.00 every month');
+    await tester.tap(switchPlan);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm with Apple…'));
+    await tester.pumpAndSettle();
+    expect(orders, ['month']);
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('profile', {
+        ...profile,
+        'plans': plans,
+        'plusBusy': false,
+        'status': 'Purchase canceled.',
+      })),
+      null,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Purchase canceled.'), findsOneWidget);
+    expect(find.text('Confirm with Apple…'), findsNothing);
+    await tester.tap(switchPlan);
+    await tester.pumpAndSettle();
+    expect(orders, ['month', 'month']);
   });
 
   testWidgets('Plus switches only to a locally priced plan and closes once', (
