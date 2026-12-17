@@ -25,6 +25,7 @@ void main() {
   final drive = <Map<String, Object>>[];
   final interstitials = <String>[];
   final pickedSources = <String>[];
+  final downloads = <String>[];
   final localFiles = <Map<String, Object>>[];
   final createdFolders = <Map<String, Object>>[];
   int? selectedBytes;
@@ -46,6 +47,7 @@ void main() {
       'rate': 37500,
       'rewardAvailable': rewardAvailable,
       'reward': 20,
+      'plans': const [],
       if (free) 'member': false,
       if (waitingForAd) ...{'member': false, 'launchPending': true},
     };
@@ -56,6 +58,7 @@ void main() {
     rewardEarned = false;
     interstitials.clear();
     pickedSources.clear();
+    downloads.clear();
     localFiles.clear();
     createdFolders.clear();
     requests.clear();
@@ -79,6 +82,9 @@ void main() {
         case 'pick':
           pickedSources.add(args['source'] as String);
           return [for (final file in localFiles) file['name']];
+        case 'download':
+          downloads.add(args['file'] as String);
+          return {'local': 'Offline/recording.mp4', 'size': 60};
         case 'interstitial':
           interstitials.add(args['trigger'] as String);
           return null;
@@ -92,6 +98,7 @@ void main() {
           return session;
         case 'state':
         case 'start':
+        case 'prices':
         case 'refresh':
         case 'consent':
           return session;
@@ -269,6 +276,66 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<void> openDriveVideo(
+    WidgetTester tester, {
+    bool free = true,
+    bool downloadable = false,
+  }) async {
+    await start(tester, free: free);
+    drive.add({
+      'id': 3,
+      'parentId': 0,
+      'name': 'Recording.mp4',
+      'isFolder': false,
+      'fileSize': 60,
+      if (downloadable) 'fileUrl': 'https://storage.invalid/recording.mp4',
+    });
+    await tester.tap(find.text('Files'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My drive'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Browser), findsOneWidget);
+  }
+
+  testWidgets('Download in My drive queues a local copy without a share code', (
+    tester,
+  ) async {
+    await openDriveVideo(tester, downloadable: true);
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    final desk = watch(tester.element(find.byType(Transfers)));
+    expect(downloads, ['https://storage.invalid/recording.mp4']);
+    expect(desk.transfers.jobs.single.state, 'complete');
+    expect(desk.transfers.offline.single.name, 'Recording.mp4');
+    expect(requests, isEmpty);
+    expect(interstitials, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final free in [true, false]) {
+    testWidgets(
+      'My drive checks play and return only after playback (free=$free)',
+      (tester) async {
+        await openDriveVideo(tester, free: free);
+        for (final played in [false, true]) {
+          await tester.tap(find.text('Recording.mp4'));
+          await tester.pumpAndSettle();
+          final preview = find.byType(Preview);
+          expect(preview, findsOneWidget);
+          if (played) tester.widget<Preview>(preview).onVideoPlayback();
+          Navigator.pop(tester.element(preview));
+          await tester.pumpAndSettle();
+        }
+        expect(
+          interstitials,
+          free ? ['videoPlay', 'videoPlay', 'folderReturn'] : isEmpty,
+        );
+        expect(requests, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'Add shows the confirmed folder even before the list catches up',
     (tester) async {
@@ -311,6 +378,82 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'an upload keeps its selection across resize, Plus and an insufficient reward',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 667);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await start(tester, free: true, rewardAvailable: true);
+      final desk = watch(tester.element(find.byType(Library)));
+      localFiles.add({
+        'id': 'device:recording',
+        'name': 'Recording.mov',
+        'local': 'Local/Recording.mov',
+        'size': 130,
+      });
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.bySemanticsLabel('Add files or create folder'));
+      await tester.pumpAndSettle();
+      await tap('Upload videos');
+      await tap('Videos from Files');
+      await tap('See Plus plans');
+      expect(find.byType(PlusPage), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Go back'));
+      await tester.pumpAndSettle();
+      expect(find.text('130 B required  ·  100 B available'), findsOneWidget);
+      tester.view.physicalSize = const Size(667, 375);
+      await tester.pumpAndSettle();
+      rewardEarned = true;
+      await tap('Watch an ad for 20 B');
+      expect(find.text('130 B required  ·  120 B available'), findsOneWidget);
+      expect(find.textContaining('Daily ad rewards used'), findsOneWidget);
+      expect(find.text('Continue and upload'), findsNothing);
+      expect(find.text('See Plus plans'), findsOneWidget);
+      expect(desk.transfers.jobs, isEmpty);
+      await tap('Cancel');
+      expect(pickedSources, ['videoFiles']);
+      expect(rewardRequests, 1);
+      expect(desk.picking, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a single upload over the file limit never promises an ad will unlock it',
+    (tester) async {
+      await start(tester, free: true, rewardAvailable: true);
+      final context = tester.element(find.byType(Library));
+      final desk = watch(context);
+      localFiles.add({
+        'id': 'device:movie',
+        'name': 'Movie.mov',
+        'local': 'Local/Movie.mov',
+        'size': 201,
+      });
+      unawaited(pickFiles(context, desk, target: 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Videos from Files'));
+      await tester.pumpAndSettle();
+      expect(find.text('Upload limit'), findsOneWidget);
+      expect(find.text('See Plus plans'), findsOneWidget);
+      expect(find.textContaining('Watch an ad'), findsNothing);
+      expect(desk.transfers.jobs, isEmpty);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(desk.picking, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('low space offers Plus and a reward without reimporting', (
     tester,
   ) async {
@@ -342,6 +485,20 @@ void main() {
     expect(find.text('Ready to upload'), findsOneWidget);
     expect(find.text('Continue and upload'), findsOneWidget);
     expect(find.text('Watch an ad for 20 B'), findsNothing);
+    expect(desk.transfers.jobs, isEmpty);
+    expect(pickedSources, ['photos']);
+    // Another device occupies one byte before the user confirms the upload.
+    drive.add({
+      'id': 9,
+      'parentId': 0,
+      'name': 'Note.txt',
+      'fileSize': 1,
+      'isFolder': false,
+    });
+    await tester.tap(find.text('Continue and upload'));
+    await tester.pumpAndSettle();
+    expect(find.text('120 B required  ·  119 B available'), findsOneWidget);
+    expect(find.text('Continue and upload'), findsNothing);
     expect(desk.transfers.jobs, isEmpty);
     expect(pickedSources, ['photos']);
     await tester.tap(find.text('Cancel'));

@@ -1,4 +1,5 @@
 import XCTest
+import PhotosUI
 @testable import Runner
 
 final class RunnerTests: XCTestCase {
@@ -253,5 +254,41 @@ final class RunnerTests: XCTestCase {
         let limits = Limits(["quotaConfig":["uploadMaxBytes":-1, "activeLinkLimit":0]])
         XCTAssertEqual(limits.file,0)
         XCTAssertEqual(limits.links,0)
+    }
+
+    @MainActor func testVideoPickersAllowMultipleSelectionAndCancelCleanly() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene:scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let files = DeviceFiles()
+        func presented<T: UIViewController>(_ type: T.Type) async throws -> T {
+            for _ in 0..<100 {
+                if let picker = host.presentedViewController as? T, !picker.isBeingPresented {
+                    return picker
+                }
+                try await Task.sleep(for:.milliseconds(30))
+            }
+            return try XCTUnwrap(host.presentedViewController as? T)
+        }
+
+        let photos = Task { try await files.chooseVideos(from:host) }
+        let gallery = try await presented(PHPickerViewController.self)
+        XCTAssertEqual(gallery.configuration.filter, .videos)
+        XCTAssertEqual(gallery.configuration.selectionLimit, 0)
+        XCTAssertEqual(gallery.configuration.preferredAssetRepresentationMode, .current)
+        files.picker(gallery, didFinishPicking:[])
+        let selection = try await photos.value
+        XCTAssertTrue(selection.isEmpty)
+
+        let documents = Task { try await files.choose(from:host, videosOnly:true) }
+        let browser = try await presented(UIDocumentPickerViewController.self)
+        XCTAssertTrue(browser.allowsMultipleSelection)
+        files.documentPickerWasCancelled(browser)
+        browser.dismiss(animated:false)
+        let urls = try await documents.value
+        XCTAssertTrue(urls.isEmpty)
     }
 }

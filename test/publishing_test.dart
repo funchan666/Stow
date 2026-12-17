@@ -99,6 +99,7 @@ class _Storage extends Fake implements HttpClient {
   _Storage(this.api);
   final UploadApi api;
   final lengths = <int>[];
+  final uploaded = BytesBuilder(copy: false);
   bool failMerge = false;
   @override
   Duration? connectionTimeout;
@@ -170,6 +171,7 @@ class _Request extends Fake implements HttpClientRequest {
       );
     }
     storage.lengths.add(contentLength);
+    storage.uploaded.add(body.takeBytes());
     return _Response('', '"tag-${path.substring(1)}"');
   }
 }
@@ -721,13 +723,21 @@ void driveContract() {
   );
 
   test(
-    'A fresh recording reaches S3 after an instant upload with no tree size',
+    'A fresh recording reaches S3 after a reward and a prior instant upload with no tree size',
     () async {
       setUpDrive();
       final root = await Directory.systemTemp.createTemp('stow-recording-');
       addTearDown(() => root.delete(recursive: true));
+      const block = 8 * 1024 * 1024;
+      final data = Uint8List(11600000)
+        ..[block - 1] = 42
+        ..[block] = 73
+        ..last = 1;
       final api = UploadApi()
         ..fileName = 'ScreenRecording.mp4'
+        ..size = data.length
+        ..hash = md5.convert(data).toString()
+        ..parts = 2
         ..init = {'InstantUpload': false}
         ..confirm = 'objects/abc.txt';
       final storage = _Storage(api);
@@ -737,10 +747,14 @@ void driveContract() {
         local: 'Local/${api.fileName}',
         size: api.size,
       );
-      desk.profile.addAll({'root': root.path, 'maxBytes': 12, 'rate': 37500});
+      desk.profile.addAll({
+        'root': root.path,
+        'maxBytes': api.size,
+        'rate': 100000000,
+      });
       final file = desk.localFile(recording);
       await file.parent.create();
-      await file.writeAsString('abc');
+      await file.writeAsBytes(data);
       desk.devices = [recording];
       desk.transfers.jobs.add(
         Transfer(Entry(id: 'device:old', name: 'old.mp4', size: 9), true, 0)
@@ -755,6 +769,9 @@ void driveContract() {
       var refreshes = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'save') return null;
+        if (call.method == 'reward') {
+          return {...desk.profile, 'capacity': api.size + 9};
+        }
         if (call.method == 'refresh') {
           return {...desk.profile, 'member': ++refreshes == 1 ? null : false};
         }
@@ -790,13 +807,23 @@ void driveContract() {
         }
       });
       await HttpOverrides.runZoned(() async {
+        await expectLater(
+          desk.transfers.upload([recording], 17),
+          throwsA(Issue.space),
+        );
+        expect(refreshes, 2);
+        expect(api.calls, isEmpty);
+        expect(desk.transfers.jobs, hasLength(1));
+        await desk.account('reward');
         await desk.transfers.upload([recording], 17);
-        await finished.future;
+        await finished.future.timeout(const Duration(seconds: 10));
       }, createHttpClient: (_) => storage);
       final job = desk.transfers.jobs.last;
       expect(job.state, 'complete', reason: job.reason);
-      expect(job.uploadedParts, 1);
-      expect(storage.lengths, [3]);
+      expect(job.target, 17);
+      expect(job.uploadedParts, 2);
+      expect(storage.lengths, [block, api.size - block]);
+      expect(md5.convert(storage.uploaded.takeBytes()).toString(), api.hash);
       expect(
         api.calls.where((s) => s.endsWith('init/presign/get')),
         hasLength(1),

@@ -551,7 +551,20 @@ class FileList extends StatelessWidget {
         if (headers.isNotEmpty)
           SliverToBoxAdapter(child: inset(stackOf(headers), 20, 10)),
         if (files.isEmpty && empty != null)
-          SliverFillRemaining(hasScrollBody: false, child: Center(child: empty))
+          SliverLayoutBuilder(
+            builder: (_, constraints) => SliverToBoxAdapter(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: math.max(
+                    0.0,
+                    constraints.viewportMainAxisExtent -
+                        constraints.precedingScrollExtent,
+                  ),
+                ),
+                child: Center(child: empty),
+              ),
+            ),
+          )
         else
           SliverPadding(
             padding: flat && toggle != null && !selectTiles
